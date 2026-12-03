@@ -879,7 +879,7 @@ class AssetTests(unittest.TestCase):
     def test_architecture_has_no_removed_services(self):
         for name in ("architecture.scene.json", "architecture.svg", "architecture.excalidraw"):
             text = re.sub(r"data:image/[^\"')\s]+", "", read(f"assets/{name}"))
-            self.assertIsNone(re.search(r"(?i)power ?bi|foundry", text), name)
+            self.assertIsNone(re.search(r"(?i)power ?bi|foundry|snowflake|mcp|이론", text), name)
 
     def test_icon_attribution_covers_every_icon(self):
         named = set(re.findall(r"^\|\s*`([\w-]+\.svg)`\s*\|", read("assets/icon-attribution.md"), re.M))

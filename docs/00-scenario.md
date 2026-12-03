@@ -52,7 +52,7 @@
 | 06 코드 관리(이론) | Git 연동, fabric-cicd, 배포 파이프라인을 설명으로 다룹니다. | 운영 환경에 맞는 이력·배포 방식 선택 기준 |
 | 07 마무리 | 결과를 확인하고 감시·실행을 멈춥니다. | 확인된 결과와 정리된 실행 상태 |
 
-<img src="../assets/architecture.svg" width="1000" alt="전체 구성. 관리자가 준비한 Azure Database for PostgreSQL의 원천 테이블 9개를 파이프라인 Copy가 Lakehouse로 적재하고, 이어서 Notebook이 검증·Gold·한도 점검을 만듭니다. Gold는 Ontology와 Graph, Data agent를 거쳐 M365 Copilot으로 이어지고, 위험 이벤트는 Eventhouse와 Operations agent를 거쳐 Teams로 전달됩니다. 담당자가 승인하면 Notebook이 체결을 기록하고 Gold와 한도 점검을 다시 계산합니다. Snowflake 연결과 외부 에이전트의 MCP 연결은 이론으로 다룹니다." />
+<img src="../assets/architecture.svg" width="1000" alt="전체 구성. 관리자가 준비한 Azure Database for PostgreSQL의 원천 테이블 9개를 파이프라인 Copy가 Lakehouse로 적재하고, 이어서 Notebook이 검증·Gold·한도 점검을 만듭니다. Gold는 Ontology와 Graph, Data agent를 거쳐 M365 Copilot으로 이어지고, 위험 이벤트는 Eventhouse와 Operations agent를 거쳐 Teams로 전달됩니다. 담당자가 승인하면 Notebook이 체결을 기록하고 Gold와 한도 점검을 다시 계산합니다." />
 
 05장에서 Teams 제안을 받아도 바로 승인하지 않습니다. 04장 Q6과 리밸런싱안 평가 결과(`ops.option_eval`)의 답과 근거를 비교한 다음 승인합니다.
 

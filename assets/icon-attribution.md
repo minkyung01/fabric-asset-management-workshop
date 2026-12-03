@@ -18,8 +18,6 @@
 | `eventhouse.svg` | Eventhouse | Fabric `event_house_64_item.svg` |
 | `operations-agent.svg` | Operations agent | Fabric `operations_agent_64_item.svg` |
 | `copilot.svg` | M365 Copilot | Fabric `copilot_48_color.svg` |
-| `database.svg` | Snowflake (이론) | Fabric `databases_48_color.svg` |
-| `link.svg` | 외부 에이전트 (이론) | Fabric `links_64_item.svg` |
 | `postgresql.svg` | Azure Database for PostgreSQL | Azure `10131-icon-service-Azure-Database-PostgreSQL-Server.svg` |
 | `teams.svg` | Teams | Microsoft Fluent UI `teams_48x1.svg` |
 
@@ -27,9 +25,7 @@
 - [Microsoft Azure architecture icons 및 사용 조건](https://learn.microsoft.com/en-us/azure/architecture/icons/)
 - [Microsoft Teams 공식 제품 SVG](https://res-1.cdn.office.net/files/fabric-cdn-prod_20230815.002/assets/brand-icons/product/svg/teams_48x1.svg)
 
-Ontology를 제외한 Fabric 아이콘 11개는 공식 Icons.zip의 `v6.1.0/package/dist/svg/`(공식 `@fabric-msft/svg-icons` 6.1.0 배포본)와 bytes가 같습니다. PostgreSQL은 Azure architecture icons zip의 `Icons/databases/` 원본(V24·V25 동일)과, Teams는 위 공식 CDN 원본과 bytes가 같습니다. Ontology는 원본 출처를 기록한 MS_WS_ChipBalance의 `assets/icons/`에서 동일 bytes를 가져왔습니다.
-
-Snowflake와 외부 에이전트(Claude 등)는 해당 회사의 로고 대신 Fabric 공식 일반 아이콘(데이터베이스·연결)으로 표시합니다. Snowflake와 Claude는 각 소유자의 상표입니다.
+Ontology를 제외한 Fabric 아이콘 9개는 공식 Icons.zip의 `v6.1.0/package/dist/svg/`(공식 `@fabric-msft/svg-icons` 6.1.0 배포본)와 bytes가 같습니다. PostgreSQL은 Azure architecture icons zip의 `Icons/databases/` 원본(V24·V25 동일)과, Teams는 위 공식 CDN 원본과 bytes가 같습니다. Ontology는 원본 출처를 기록한 MS_WS_ChipBalance의 `assets/icons/`에서 동일 bytes를 가져왔습니다.
 
 ## 라이선스
 

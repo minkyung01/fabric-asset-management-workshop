@@ -13,15 +13,14 @@ TITLE = "Contoso 자산운용 투자 한도 컨트롤 타워 | Microsoft Fabric"
 DESC = ("관리자가 준비한 Azure Database for PostgreSQL의 원천 테이블 9개를 파이프라인 Copy가 OneLake의 Lakehouse "
         "dbo 스키마로 적재하고, 이어서 Notebook이 검증한 뒤 gold 업무 데이터와 ops 운영 기록을 만듭니다. gold는 "
         "Ontology와 Graph, Data agent를 거쳐 M365 Copilot으로 이어지고, 위험 이벤트는 Eventhouse와 Operations agent를 "
-        "거쳐 Teams로 전달됩니다. 담당자가 승인하면 Notebook이 체결을 기록하고 gold와 한도 점검을 다시 계산합니다. "
-        "Snowflake 연결과 외부 에이전트의 MCP 연결은 이론으로 다룹니다.")
+        "거쳐 Teams로 전달됩니다. 담당자가 승인하면 Notebook이 체결을 기록하고 gold와 한도 점검을 다시 계산합니다.")
 
 # Microsoft blue leads, neutrals carry the structure, green marks the approved path.
-BLUE, GREEN, MUTED = "#0078D4", "#107C10", "#7F8DA3"
+BLUE, GREEN = "#0078D4", "#107C10"
 INK, SUBTLE, WHITE = "#1B1A19", "#605E5C", "#FFFFFF"
 CARD_LINE, PANEL_LINE, SOFT_BLUE = "#D5DEE9", "#A9CBEB", "#9CC4EC"
 FONT = "Segoe UI, Malgun Gothic, 맑은 고딕, Arial, sans-serif"
-ROLES = {"flow": (BLUE, False), "approval": (GREEN, False), "optional": (MUTED, True)}
+ROLES = {"flow": (BLUE, False), "approval": (GREEN, False)}
 PLAIN = ("#9FB1C8", WHITE, CARD_LINE, INK)
 # Lakehouse schemas: raw copies, business data, operational records.
 SCHEMAS = {
@@ -119,11 +118,11 @@ class Diagram:
                      startBinding=None, endBinding=None, strokeColor=color,
                      strokeWidth=width, strokeStyle="dashed" if dashed else "solid")
 
-    def card(self, key, x, y, w, h, icon, title, detail, *, dashed=False, accent=None):
+    def card(self, key, x, y, w, h, icon, title, detail, *, accent=None):
         self.cards.append({"id": key, "x": x, "y": y, "width": w, "height": h})
         self.rect(x, y, w, h, fill=accent[0] if accent else WHITE,
-                  line=MUTED if dashed else accent[1] if accent else CARD_LINE,
-                  width=1.5 if dashed or accent else 1.25, dashed=dashed, shadow=not dashed)
+                  line=accent[1] if accent else CARD_LINE,
+                  width=1.5 if accent else 1.25, shadow=True)
         self.icon(icon, x+18, y+(h-54)/2, 54)
         top = y + (h - (36.8 + 28 * (detail.count("\n") + 1))) / 2
         self.text(x+86, top, title, 22, w-100, weight=600, split=True)
@@ -148,7 +147,7 @@ class Diagram:
 
     def arrow(self, key, points, *, role="flow", both=False):
         color, dashed = ROLES[role]
-        self.routes.append({"id": key, "points": points, "optional": role == "optional"})
+        self.routes.append({"id": key, "points": points})
         self.stroke("arrow", points, color=color, dashed=dashed, start=both, end=True)
 
     def label(self, cx, cy, value, text_width, color):
@@ -242,8 +241,8 @@ def build():
     d.text(62, 22, TITLE, 34, 980, weight=700, split=True)
     d.text(62, 72, "시스템마다 다른 코드를 연결해 한도 위험을 찾고, 담당자가 승인한 리밸런싱안을 반영합니다.",
            22, 980, fill=SUBTLE)
-    legend = (("flow", "실습 흐름", 85), ("approval", "승인 후 반영", 110), ("optional", "이론", 40))
-    lw = 266 + sum(t for _, _, t in legend)
+    legend = (("flow", "실습 흐름", 85), ("approval", "승인 후 반영", 110))
+    lw = 20 + sum(82 + t for _, _, t in legend)
     d.rect(WIDTH - 40 - lw, 64, lw, 48, line=CARD_LINE, radius=24)
     x = WIDTH - 40 - lw + 24
     for role, name, text_width in legend:
@@ -257,14 +256,12 @@ def build():
     cw = 326
     mid = [c + cw / 2 for c in col]
 
-    # External sources sit above the Fabric boundary; Snowflake is covered in theory only.
+    # The source database sits above the Fabric boundary, centred over the pipeline it feeds.
     chip_w, chip_gap, chip_x0 = 206, 41, 266
     chips = [chip_x0 + i * (chip_w + chip_gap) for i in range(5)]
     pipe_mid = chips[0] + chip_w / 2
     d.card("postgres", 80, 132, 2 * (pipe_mid - 80), 104, "postgresql", "Azure Database for PostgreSQL",
            "원천 테이블 9개 · 참가자별 읽기 전용 로그인")
-    d.card("snowflake", col[2], 132, cw, 104, "database", "Snowflake | 이론", "키 쌍 등 인증 방식 비교",
-           dashed=True)
 
     d.rect(40, 260, 1520, 750, fill="#F2F7FD", line=PANEL_LINE, width=1.5, radius=24,
            gradient={"stops": ["#F7FAFE", "#EBF3FC"], "dir": "v"})
@@ -299,13 +296,10 @@ def build():
 
     # Consumers and approvers sit below the Fabric boundary.
     d.card("m365", col[0], 1060, cw, 120, "copilot", "M365 Copilot", "게시한 에이전트에 질문")
-    d.card("external", col[1], 1060, cw, 120, "link", "외부 에이전트 | 이론", "Claude 등 MCP로 연결",
-           dashed=True)
     d.card("teams", col[3], 1060, cw, 120, "teams", "Teams", "제안 확인·승인",
            accent=("#F4FAF4", "#8CC08C"))
 
     d.arrow("postgres-to-pipeline", [(pipe_mid, 236), (pipe_mid, 396)])
-    d.arrow("snowflake-to-onelake", [(mid[2], 236), (mid[2], 334)], role="optional")
     for (a, b), key in zip(zip(chips, chips[1:]), ("pipeline-to-dbo", "dbo-to-notebook",
                                                     "notebook-to-gold", "gold-to-ops")):
         d.arrow(key, [(a + chip_w, 440), (b, 440)])
@@ -316,16 +310,13 @@ def build():
     d.arrow("ontology-to-dataagent", [(mid[0], 794), (mid[0], 848)])
     d.arrow("eventhouse-to-operations", [(mid[3], 794), (mid[3], 848)])
     d.arrow("dataagent-to-m365", [(mid[0], 980), (mid[0], 1060)])
-    d.arrow("dataagent-to-external", [(col[0] + cw, 914), (mid[1], 914), (mid[1], 1060)], role="optional")
     d.arrow("operations-to-teams", [(mid[3], 980), (mid[3], 1060)])
     d.arrow("teams-to-apply", [(col[3], 1120), (mid[2], 1120), (mid[2], 980)], role="approval")
     gap = (col[2] + cw + col[3]) / 2
     d.arrow("apply-to-lakehouse", [(col[2] + cw, 914), (gap, 914), (gap, 532)], role="approval")
-    d.label(mid[2], 297, "미러링·바로가기", 150, MUTED)
     d.label(mid[3], 644, "위험 이벤트 전송", 150, SOFT_BLUE)
     d.label(gap, 821, "체결 기록 → 재계산", 175, GREEN)
     d.label(mid[0], 1035, "Agent Store 게시", 150, SOFT_BLUE)
-    d.label(mid[1], 1035, "MCP", 40, MUTED)
     d.label((col[3] + mid[2]) / 2, 1120, "Teams 승인", 100, GREEN)
     d.save()
     print(f"Built Korean architecture SVG + Excalidraw + shared scene ({WIDTH}×{HEIGHT}).")

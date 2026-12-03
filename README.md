@@ -42,14 +42,14 @@ Contoso 자산운용의 Contoso 성장주식 펀드(`EQGR01`)는 보유한 Fabri
 
 관리자가 준비한 원천 DB(Azure Database for PostgreSQL) 하나에 참가자 모두가 각자 Connection을 만들어 붙습니다. 파이프라인 `pl_am_ingest`가 원천 테이블 9개를 <b>OneLake의 Lakehouse 하나(스키마 사용)</b>에 그대로 복사하고, 이어서 Notebook이 검증한 뒤 `gold` 업무 테이블과 `ops` 운영 기록을 만듭니다.
 
-<img src="assets/architecture.svg" width="1000" alt="전체 구성. 관리자가 준비한 Azure Database for PostgreSQL의 원천 테이블 9개를 파이프라인 Copy가 Lakehouse로 적재하고, 이어서 Notebook이 검증·Gold·한도 점검을 만듭니다. Gold는 Ontology와 Graph, Data agent를 거쳐 M365 Copilot으로 이어지고, 위험 이벤트는 Eventhouse와 Operations agent를 거쳐 Teams로 전달됩니다. 담당자가 승인하면 Notebook이 체결을 기록하고 Gold와 한도 점검을 다시 계산합니다. Snowflake 연결과 외부 에이전트의 MCP 연결은 이론으로 다룹니다." />
+<img src="assets/architecture.svg" width="1000" alt="전체 구성. 관리자가 준비한 Azure Database for PostgreSQL의 원천 테이블 9개를 파이프라인 Copy가 Lakehouse로 적재하고, 이어서 Notebook이 검증·Gold·한도 점검을 만듭니다. Gold는 Ontology와 Graph, Data agent를 거쳐 M365 Copilot으로 이어지고, 위험 이벤트는 Eventhouse와 Operations agent를 거쳐 Teams로 전달됩니다. 담당자가 승인하면 Notebook이 체결을 기록하고 Gold와 한도 점검을 다시 계산합니다." />
 
 [그림 크게 보기](assets/architecture.png)
 
 - `gold`에는 원천에서 정리한 데이터만 두고, 한도 초과 여부는 저장하지 않습니다. 한도 판정 기준은 03장에서 Ontology의 업무 규칙으로 정의하고, 감시와 비교에 쓰는 계산 결과(검증 기록, 한도 점검, 리밸런싱안 평가, 위험 이벤트, 체결 기록)는 따로 `ops` 스키마에 저장합니다.
 - Ontology는 `gold` 테이블에 바인딩하고, Graph는 그 Ontology에서 만듭니다. Data agent는 Ontology를 원본으로 답하고, M365 Copilot과 Teams에서 같은 에이전트를 씁니다.
 - Operations agent는 Lakehouse를 직접 감시하지 않고, 05장에서 Notebook이 Eventhouse `eh_am`의 `LimitRiskEvent` 테이블로 보낸 위험 이벤트를 감시합니다.
-- 구성도의 파란 실선은 실습 흐름, 초록 선은 승인 후 반영, 점선은 이론으로만 다루는 연결입니다.
+- 구성도의 파란 선은 실습 흐름, 초록 선은 승인 후 반영입니다.
 
 ## 실습 환경
 
@@ -64,7 +64,7 @@ Contoso 자산운용의 Contoso 성장주식 펀드(`EQGR01`)는 보유한 Fabri
 
 | 항목 | 준비할 것 |
 |---|---|
-| Fabric 용량 | 활성 상태의 유료 F SKU. 평가판(Trial) 용량과 East US 지역에서는 Operations agent를 쓸 수 없고, Data agent는 F2 이상이 필요합니다. 참가자 2–3명이 Notebook을 동시에 실행하므로 F8 이상을 권장하며, 리허설 때 Capacity Metrics 앱으로 여유를 확인합니다. |
+| Fabric 용량 | 활성 상태의 유료 F SKU. 평가판(Trial) 용량과 East US 지역에서는 Operations agent를 쓸 수 없고, Data agent는 F2 이상이 필요합니다. 참가자가 Notebook을 동시에 실행하므로 F8 이상을 권장하고 인원이 많으면 용량을 늘리며, 리허설 때 Capacity Metrics 앱으로 여유를 확인합니다. |
 | 테넌트 설정 | Fabric 항목 생성, Ontology(preview), Copilot·Azure OpenAI, 용량이 미국·EU 밖이면 용량 지역 밖 AI 처리·저장 허용, Operations agent([설정 목록](admin/README.md#1-테넌트-설정)) |
 | 계정과 라이선스 | 참가자별 실습 계정. M365 Copilot에서 Data agent를 쓰려면 사람마다 Microsoft Copilot 라이선스나 Office 365 상업용 구독 사용자 라이선스가 필요합니다. |
 | Microsoft 365와 Teams | Copilot 에이전트(확장) 허용, Agent Store 게시 정책 확인, Teams 앱 Fabric Operations Agent 허용 |
@@ -76,7 +76,7 @@ Contoso 자산운용의 Contoso 성장주식 펀드(`EQGR01`)는 보유한 Fabri
 
 | 항목 | 내용 |
 |---|---|
-| 참석 인원 | 2–3명 기준입니다. 인원이 늘면 Fabric 용량과 PostgreSQL 등급을 올립니다. |
+| 참석 인원 | 미리 확정해 알려 줍니다. 인원수만큼 실습 계정과 작업 영역을 만들고, 인원에 맞춰 Fabric 용량과 PostgreSQL 등급을 정합니다. |
 | PC와 브라우저 | 참가자마다 노트북 1대와 최신 Microsoft Edge 또는 Chrome. 회사 계정과 섞이지 않게 InPrivate(시크릿) 창을 씁니다. 설치할 프로그램은 없습니다. |
 | 네트워크 | Fabric(`app.fabric.microsoft.com`), M365 Copilot(`m365.cloud.microsoft`), Teams 웹에 접속할 수 있어야 합니다. 회사 네트워크가 [테넌트 제한](https://learn.microsoft.com/en-us/entra/external-id/tenant-restrictions-v2)으로 외부 테넌트 로그인을 막으면 실습 계정으로 로그인할 수 없으니 미리 확인합니다. 원천 DB에는 Fabric이 클라우드에서 연결하므로 참가자 PC에서 PostgreSQL 포트(5432)를 열 필요가 없습니다. |
 | 사전 지식 | SQL과 Python을 읽을 수 있으면 충분합니다. 준비된 Notebook을 실행하며 코드를 직접 작성하지 않습니다. |
