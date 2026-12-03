@@ -1,122 +1,312 @@
 # 데이터 설계
 
-[목차](../README.md) \| [관리자 준비 가이드](README.md)
+[관리자 준비 가이드](README.md) \| [목차](../README.md)
 
-실습 데이터의 계층·테이블·판정 규칙·정답을 정리한 문서입니다. 모든 테이블은 참가자 작업 영역의 schema-enabled Lakehouse `lh_zeb` 하나에 있습니다. `bronze`·`silver`·`gold`·`ops`는 스키마로 나눈 논리적 계층이며, 스키마 이름만으로 권한·보존 경계가 생기지는 않습니다. 운영에서는 계층별 Lakehouse·작업 영역과 권한을 따로 설계합니다.
+실습 데이터의 원천·계층·판정 규칙·정답을 정리한 문서입니다. 회사·펀드·종목·인물과 모든 수치는 가상입니다. 종목 ISIN과 펀드 표준코드는 실제 코드와 겹치지 않도록 ISO 3166의 사용자 할당 코드 `QZ`로 시작합니다. 투자 한도 판정은 교육용 단순화이며 실제 규정 해석을 대신하지 않습니다.
+
+원천은 관리자가 준비한 Azure Database for PostgreSQL의 데이터베이스 `contoso_am`, 스키마 `am`입니다([PostgreSQL 원천 준비](postgres/README.md)). 참가자 작업 영역에서는 schema-enabled Lakehouse `lh_am` 하나에 모든 테이블이 있습니다. `dbo`·`gold`·`ops`는 스키마로 나눈 논리적 계층이며, 스키마 이름만으로 권한·보존 경계가 생기지는 않습니다. 운영에서는 계층별 Lakehouse·작업 영역과 권한을 따로 설계합니다.
 
 ## 계층과 책임
 
 | 계층 | Writer | 원칙 | 테이블 수 |
 |---|---|---|---|
-| `bronze` | `01_bronze_public_ingest`, `02_bronze_contoso_generate`, `nb_apply_decision`(조치 기록 추가) | 원천 그대로. 공공은 문자열·영문 열 이름, 출처 열(`source_row_num`, `_source_dataset_id`, `_batch_id`, `_ingested_at`) | 21 |
-| `silver` | `03_silver_conform` | 정제·표기 통일·같은 건물 연결·이벤트와 승인된 조치 반영. 업무 판단 없음. 실행마다 전체 재생성 | 21 |
-| `gold` | `04_gold_model` | Silver에서 정리한 업무 데이터. 원천 시스템 코드 유지. 판단 결과 없음 | 22 |
-| `ops` | `04_gold_model`, `06_risk_event`, `nb_apply_decision` | 판정 규칙을 적용한 운영 지표·위험 이벤트(보고서·Operations agent 전용) | 5 |
+| PostgreSQL `am` | 관리자(`admin/postgres/02_data.sql`) | 기준정보·운용시스템·사무관리·시세·컴플라이언스 시스템을 흉내 낸 원천. 시스템마다 다른 코드를 그대로 둠. 참가자는 읽기 전용 | 9 |
+| `dbo` | 파이프라인 `pl_am_ingest`의 복사 작업(01장) | 원천 그대로. Table action Overwrite로 실행마다 전체 교체 | 9 |
+| `gold` | `01_ingest_validate`(02장, 파이프라인의 `validate_build_gold`) | 코드를 종목 ID(`sec_id`)·펀드 코드(`fund_code`)로 통일하고 기준일 평가액·비중을 계산한 업무 데이터. 원천 코드는 열로 유지. 판정 결과 없음. 검증 V01–V04를 모두 통과해야 덮어씀 | 8 |
+| `ops` | `01_ingest_validate`, `03_risk_event`, `nb_apply_decision` | 검증 기록, 판정 규칙을 적용한 한도 점검, 리밸런싱안 평가, 위험 이벤트, 체결 기록 | 5 |
+| Eventhouse `eh_am` | `03_risk_event`, `nb_apply_decision` | 위험 이벤트의 상태 이력(append only). Operations agent가 감시 | 1 |
 
-판단 결과를 Gold에 넣지 않고 업무 데이터와 계산 결과를 분리하는 것이 이 설계의 핵심입니다. 실행되는 판정은 Notebook에 구현하며, Ontology 설명(06장)에 같은 규칙을 담아 근거 질의의 맥락으로 공유합니다. 설명 자체가 자동 실행되는 것은 아닙니다. `ops`는 계산 결과를 보고서와 위험 이벤트 전송에 쓰는 별도 계층입니다. 07장 기본 과정은 Ontology Agent의 Plan에서 질의하고 정답 Notebook과 대조하며, Data agent 직접 비교는 Preview 문맥 연계를 확인한 경우에 선택합니다.
+판단 결과를 Gold에 넣지 않고 업무 데이터와 계산 결과를 분리하는 것이 이 설계의 핵심입니다. 실행되는 판정은 Notebook에 구현하며(`01_ingest_validate`의 한도 점검, `03_risk_event`의 리밸런싱안 평가), Ontology `ont_am`(03장 4단계)의 규칙에 같은 내용을 설명으로 담아 Data agent가 답할 때 문맥으로 씁니다. 설명 자체가 자동 실행되는 것은 아닙니다. 정답 Notebook `02_answers`는 `gold`만 읽어 Spark SQL로 다시 계산하므로, `ops`의 계산 결과나 에이전트의 답과 따로 비교할 수 있습니다.
 
-## 원천
+검증에 실패하면 `01_ingest_validate`가 오류로 끝나고 Gold를 덮어쓰지 않습니다. 그래서 Ontology·Graph·Data agent는 마지막으로 검증을 통과한 데이터를 계속 봅니다(02장 5단계).
 
-| 구분 | Bronze 테이블 | 행(실습 기준) | 비고 |
+| 검증 | 확인 내용 |
+|---|---|
+| V01 원천 적재 | 원천 테이블 9개가 있고, 필수 열과 행이 있음 |
+| V02 키 중복 | 아래 원천 테이블의 키가 중복되지 않음(`ref_security`의 ISIN·단축코드, `ref_fund`의 표준코드 포함) |
+| V03 코드 연결 | 운용시스템·사무관리·시세의 종목·펀드 코드와 종목 → 발행사 → 기업집단이 모두 기준정보로 연결됨 |
+| V04 기준일 데이터 | 보유 종목마다 기준일 종가가 있고, 기준일 또는 그 이전의 보유 수량·현금 기록이 있음 |
+
+## 원천 테이블
+
+| 시스템 | 테이블 | 행 | 키 | 내용 |
+|---|---|---|---|---|
+| 기준정보 | `ref_business_group` | 3 | `group_id` | 기업집단 |
+| 기준정보 | `ref_issuer` | 11 | `issuer_id` | 발행사, 소속 기업집단(`group_id`, 없으면 NULL), 업종, 지분증권 시가총액비중(`equity_mktcap_weight_pct`, 비상장이면 NULL) |
+| 기준정보 | `ref_security` | 15 | `sec_id`(`isin`·`short_code`도 유일) | 종목 ID·ISIN·단축코드·종목명·종류(`지분증권`/`채무증권`)·발행사 |
+| 기준정보 | `ref_fund` | 4 | `oms_fund_code`(`std_fund_code`도 유일) | 운용 코드·표준코드·펀드명·유형·운용팀·설정일 |
+| 사무관리 | `fa_fund_cash` | 4 | (`std_fund_code`, `as_of_date`) | 펀드별 현금·기타 자산(원). 펀드를 표준코드로 부름 |
+| 운용시스템 | `oms_holding` | 33 | (`oms_fund_code`, `sec_code`) | 보유 수량. 주식은 주, 채권은 액면 1만 원 단위 |
+| 시세 | `mkt_price` | 150 | (`isin`, `trade_date`) | 15종목 × 거래일 10일의 종가. 채권은 액면 1만 원당 가격 |
+| 컴플라이언스 | `cmp_limit_rule` | 2 | `rule_id` | 투자 한도 규칙(`LR-SEC`, `LR-GRP`) |
+| 운용시스템 | `oms_rebalance_option` | 5 | `option_id` | 운용역이 준비한 리밸런싱안(매도 종목·수량·방법·소요일·예상 비용) |
+
+보유 수량·현금·리밸런싱안은 모두 2026-11-13(금) 기준입니다. 시세는 2026-11-02(월)부터 2026-11-13(금)까지 평일 10일치이며 주말 종가는 없습니다. `dbo` 테이블의 열 형식은 Copy 설정에 따라 달라질 수 있으므로 `01_ingest_validate`가 숫자는 실수, 날짜는 `yyyy-MM-dd` 문자열로 맞춰 읽습니다. 원천 테이블은 `dbo`·`bronze`·`am` 스키마에서 `ref_fund`나 `am_ref_fund` 같은 이름을 모두 찾습니다.
+
+## 코드 연결
+
+같은 종목·펀드를 시스템마다 다른 코드로 부릅니다. Ontology와 Data agent가 이 차이를 넘어 답하는지가 04장 Q1의 핵심입니다.
+
+| 원천 | 종목 코드 | 펀드 코드 |
+|---|---|---|
+| 기준정보 `ref_security`·`ref_fund` | 종목 ID `SEC-1011`, ISIN, 단축코드 `900110` | 운용 코드 `EQGR01`과 표준코드 `QZ5101000113`을 함께 가짐 |
+| 운용시스템 `oms_holding`·`oms_rebalance_option` | 주식은 `A`+단축코드(`A900110`), 채권은 ISIN | 운용 코드 `EQGR01` |
+| 사무관리 `fa_fund_cash` | – | 표준코드 `QZ5101000113` |
+| 시세 `mkt_price` | ISIN `QZ7900110002` | – |
+
+`gold`에서는 종목을 `sec_id`, 펀드를 `fund_code`(운용 코드)로 통일하고 원래 코드(`isin`, `short_code`, `oms_code`, `oms_sec_code`, `std_fund_code`)를 열로 남깁니다.
+
+| 코드 | 구성 | 예 |
+|---|---|---|
+| 주식 ISIN | `QZ7` + 단축코드 + `00` + 검증 숫자 | `QZ7900110002` |
+| 채권 ISIN | `QZ6` + 단축코드 + `01` + 검증 숫자 | `QZ6800131019` |
+| 펀드 표준코드 | `QZ` + 9자리 + 검증 숫자 | `QZ5101000113` |
+
+검증 숫자는 ISIN과 같은 방식(문자를 A=10…Z=35로 바꾼 뒤 Luhn 계산)으로 만들었습니다.
+
+## 펀드와 종목
+
+### 펀드
+
+| 운용 코드 | 표준코드 | 펀드 | 유형 | 운용팀 | 설정일 | 보유 종목 | 자산총액(원) | 현금·기타(원) |
+|---|---|---|---|---|---|---|---|---|
+| `EQGR01` | `QZ5101000113` | Contoso 성장주식 펀드 | 주식형 | 주식운용1팀 | 2019-03-04 | 10 | 102,992,697,000 | 22,900,237,500 |
+| `EQVL01` | `QZ5101000220` | Contoso 가치주식 펀드 | 주식형 | 주식운용2팀 | 2017-06-12 | 10 | 81,133,875,500 | 19,199,334,500 |
+| `MXBL01` | `QZ5201000336` | Contoso 밸런스혼합 펀드 | 혼합형 | 멀티에셋운용팀 | 2020-09-01 | 8 | 60,646,320,113 | 30,899,933,120 |
+| `BDCP01` | `QZ5301000442` | Contoso 우량회사채 펀드 | 채권형 | 채권운용팀 | 2018-01-15 | 5 | 49,998,132,709 | 29,198,488,640 |
+
+자산총액은 기준일(2026-11-13) 보유 평가액 합계 + 현금·기타입니다.
+
+### 발행사와 기업집단
+
+| 발행사 ID | 발행사 | 기업집단 | 업종 | 시가총액비중(%) |
+|---|---|---|---|---|
+| `ISS-101` | Fabrikam전자 | `GRP-FAB` Fabrikam 그룹 | 전기전자 | 4.4 |
+| `ISS-102` | Fabrikam화학 | `GRP-FAB` Fabrikam 그룹 | 화학 | 1.2 |
+| `ISS-103` | Fabrikam캐피탈 | `GRP-FAB` Fabrikam 그룹 | 여신금융 | 0.3 |
+| `ISS-201` | Northwind반도체 | `GRP-NWD` Northwind 그룹 | 반도체 | 16.2 |
+| `ISS-202` | Northwind물산 | `GRP-NWD` Northwind 그룹 | 유통 | 1.8 |
+| `ISS-301` | Tailspin항공 | `GRP-TSP` Tailspin 그룹 | 항공운송 | 0.6 |
+| `ISS-302` | Tailspin건설 | `GRP-TSP` Tailspin 그룹 | 건설 | 없음(비상장) |
+| `ISS-401` | Woodgrove은행 | – | 은행 | 2.1 |
+| `ISS-402` | Litware소프트 | – | 소프트웨어 | 1.5 |
+| `ISS-403` | Proseware바이오 | – | 바이오 | 0.9 |
+| `ISS-404` | Relecloud통신 | – | 통신 | 1.1 |
+
+### 종목
+
+| 종목 ID | 종목 | 종류 | 발행사 | 단축코드 | 운용시스템 코드 | ISIN | 종가(원, 11-13) |
+|---|---|---|---|---|---|---|---|
+| `SEC-1011` | Fabrikam전자 보통주 | 지분증권 | `ISS-101` | `900110` | `A900110` | `QZ7900110002` | 69,900 |
+| `SEC-1021` | Fabrikam화학 보통주 | 지분증권 | `ISS-102` | `900120` | `A900120` | `QZ7900120001` | 183,200 |
+| `SEC-1031` | Fabrikam캐피탈 보통주 | 지분증권 | `ISS-103` | `900130` | `A900130` | `QZ7900130000` | 23,500 |
+| `SEC-1032` | Fabrikam캐피탈 제45회 무보증사채 | 채무증권 | `ISS-103` | `800131` | `QZ6800131019` | `QZ6800131019` | 9,988.62 |
+| `SEC-2011` | Northwind반도체 보통주 | 지분증권 | `ISS-201` | `900210` | `A900210` | `QZ7900210000` | 81,400 |
+| `SEC-2021` | Northwind물산 보통주 | 지분증권 | `ISS-202` | `900220` | `A900220` | `QZ7900220009` | 132,400 |
+| `SEC-2022` | Northwind물산 제12회 무보증사채 | 채무증권 | `ISS-202` | `800221` | `QZ6800221018` | `QZ6800221018` | 10,011.03 |
+| `SEC-3011` | Tailspin항공 보통주 | 지분증권 | `ISS-301` | `900310` | `A900310` | `QZ7900310008` | 27,650 |
+| `SEC-3021` | Tailspin건설 제7회 무보증사채 | 채무증권 | `ISS-302` | `800321` | `QZ6800321016` | `QZ6800321016` | 9,935.67 |
+| `SEC-4011` | Woodgrove은행 보통주 | 지분증권 | `ISS-401` | `900410` | `A900410` | `QZ7900410006` | 61,100 |
+| `SEC-4012` | Woodgrove은행 제2603회 은행채 | 채무증권 | `ISS-401` | `800411` | `QZ6800411015` | `QZ6800411015` | 10,025.10 |
+| `SEC-4021` | Litware소프트 보통주 | 지분증권 | `ISS-402` | `900420` | `A900420` | `QZ7900420005` | 216,000 |
+| `SEC-4031` | Proseware바이오 보통주 | 지분증권 | `ISS-403` | `900430` | `A900430` | `QZ7900430004` | 98,700 |
+| `SEC-4041` | Relecloud통신 보통주 | 지분증권 | `ISS-404` | `900440` | `A900440` | `QZ7900440003` | 34,600 |
+| `SEC-4042` | Relecloud통신 제33회 무보증사채 | 채무증권 | `ISS-404` | `800441` | `QZ6800441012` | `QZ6800441012` | 9,994.06 |
+
+### 기준일 비중과 판정
+
+2026-11-13 기준 비중(%)입니다. 값만 있으면 `정상`, –는 보유하지 않음입니다. `ops.limit_check` 45행은 보유 종목 33행과 펀드별로 보유한 기업집단 12행(펀드 4개 × 기업집단 3개)입니다.
+
+| 대상 | 한도 | EQGR01 | EQVL01 | MXBL01 | BDCP01 |
+|---|---|---|---|---|---|
+| Fabrikam전자 보통주 | 10.00 | 11.22 초과 | 5.30 | 3.99 | – |
+| Fabrikam화학 보통주 | 10.00 | 8.70 | 6.87 | – | – |
+| Fabrikam캐피탈 보통주 | 10.00 | 5.83 | 4.93 | 5.94 | – |
+| Fabrikam캐피탈 제45회 무보증사채 | 10.00 | – | – | 5.94 | 8.00 |
+| Northwind반도체 보통주 | 16.20 | 7.81 | 13.38 | 7.95 | – |
+| Northwind물산 보통주 | 10.00 | 5.84 | 8.41 | – | – |
+| Northwind물산 제12회 무보증사채 | 10.00 | – | – | – | 7.00 |
+| Tailspin항공 보통주 | 10.00 | 5.79 | 7.85 | – | – |
+| Tailspin건설 제7회 무보증사채 | 10.00 | – | – | 8.41 | 9.50 주의 |
+| Woodgrove은행 보통주 | 10.00 | 7.75 | 8.86 | 4.94 | – |
+| Woodgrove은행 제2603회 은행채 | 10.00 | – | – | – | 8.50 |
+| Litware소프트 보통주 | 10.00 | 9.27 주의 | 6.44 | 3.97 | – |
+| Proseware바이오 보통주 | 10.00 | 8.28 | 5.93 | – | – |
+| Relecloud통신 보통주 | 10.00 | 7.27 | 8.37 | – | – |
+| Relecloud통신 제33회 무보증사채 | 10.00 | – | – | 7.91 | 8.60 |
+| Fabrikam 그룹 합산 | 25.00 | 25.75 초과 | 17.10 | 15.86 | 8.00 |
+| Northwind 그룹 합산 | 25.00 | 13.65 | 21.78 | 7.95 | 7.00 |
+| Tailspin 그룹 합산 | 25.00 | 5.79 | 7.85 | 8.41 | 9.50 |
+
+일부러 넣은 함정은 아래와 같습니다.
+
+- EQVL01의 Northwind반도체 보통주 13.38%는 10%를 넘지만, 발행사 시가총액비중 16.2%가 한도이고 주의 기준(16.2 × 90% = 14.58%)에도 못 미쳐 `정상`입니다(04장 Q3).
+- MXBL01의 Fabrikam캐피탈 보통주 5.94%와 제45회 무보증사채 5.94%는 별개 종목입니다. 합계 11.88%는 동일종목 한도와 비교하는 값이 아니지만, 두 증권 모두 Fabrikam 그룹 합산(15.86%)에는 들어갑니다(04장 Q4·Q5).
+- Woodgrove은행·Litware소프트·Proseware바이오·Relecloud통신은 기업집단이 없어 합산 대상이 아닙니다.
+
+### 시나리오 타임라인(EQGR01)
+
+현재(11-13) 보유 수량을 각 거래일 종가로 평가한 값입니다. 11-09(월) Fabrikam전자 주가가 약 36% 올라 종목 한도와 기업집단 합산 한도를 함께 넘었습니다. 기업집단 합산 비중은 11-02부터 이미 `주의`(22.5% 이상)였습니다. 금요일마다 수작업으로 점검했다면 11-06에는 주의만 보이고, 11-13에야 초과를 발견하는 상황입니다.
+
+| 거래일 | Fabrikam전자 종가(원) | Fabrikam전자 보통주(%) | Fabrikam 그룹 합산(%) |
 |---|---|---|---|
-| 공공 ZEB 인증(15085042) | `pub_zeb_cert` | 9,760 | 한국에너지공단, 20251231 |
-| 공공 녹색건축 인증(15003214) | `pub_gseed_cert` | 5,104 | 한국부동산원, 20251231 |
-| 공공 BF 인증(15014781) | `pub_bf_cert` | 22,184 | 한국장애인고용공단, 20260630 |
-| 공공 녹색기술 인증(15054156) | `pub_green_tech_cert` | 1,905 | 한국산업기술진흥원, 20260626. 사업자등록번호 미수집 |
-| 수집 기록 | `ingest_log` | 적재마다 4행 추가 | |
-| ERP | `erp_project` | 8 | 시도 원천 표기(`경기 `, `서울시` 등) |
-| PMS | `pms_site` 8, `pms_equipment_plan` 39, `pms_cert_target` 12, `pms_certificate` 10, `pms_cert_milestone` 48, `pms_action_log` 0 | | 조치 기록은 빈 상태로 시작 |
-| MDM | `mdm_site_xref` | 8 | ERP 프로젝트 ↔ PMS 현장 ↔ BIM 모델 |
-| BIM | `bim_design_version` | 18 | 현장별 마지막 설계안이 `현행` |
-| SCM | `scm_vendor` 9, `scm_purchase_order` 25, `scm_po_event` 1 | | IC-B 창호 납기 +5일 이벤트 |
-| 컨설팅 | `sim_improvement_option` | 12 | D단지 6, H단지 5, C센터 1 |
-| 기준 | `ref_zeb_grade_criteria` 6, `ref_region` 17, `ref_equipment_category` 8 | | |
-
-## 현장
-
-| 현장 | ERP | BIM | 용도 | 시도 | 단계·공정률 | 현행 설계 | 자립률 | 1차에너지 | 예비 | 목표 | 05장 상태 |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| HS-A 에코시티 A단지 | CT-24-0231 | BIM-0412 | 공동주택 | 경기 | 시공 58 | V2 | 44.0 | 66 | 4 | 4 | 정상 |
-| IC-B 리버뷰 B단지 | CT-25-0107 | BIM-0518 | 공동주택 | 인천 | 시공 41 | V2 | 39.0 | 65 | 4 | 4 | 정상(1차에너지로 4등급) |
-| SN-C 스마트오피스 C센터 | CT-26-0044 | BIM-0633 | 업무시설 | 경기 | 설계 0 | V2 | 63.0 | 82 | – | 3 | 주의(BEMS 미계획) |
-| HS-D 에코시티 D단지 | CT-24-0189 | BIM-0397 | 공동주택 | 경기 | 시공 72 | V3 VE 반영안 | 38.2 | 76 | 4 | 4 | 위험(예상 5등급) |
-| SJ-E 세종 E학교 | CT-26-0052 | BIM-0641 | 교육연구시설 | 세종 | 설계 0 | V2 | 64.2 | 52 | 3 | 3 | 주의(BF 목표 미달) |
-| BS-F 해운대 F청사 | CT-25-0078 | BIM-0455 | 업무시설 | 부산 | 시공 63 | V2 | 82.5 | 8 | 2 | 2 | 정상 |
-| JJ-G 전주 G도서관 | CT-25-0133 | BIM-0529 | 문화 및 집회시설 | 전북 | 시공 35 | V2 | 61.0 | 55 | 3 | 3 | 정상 |
-| MP-H 마포 H단지 | CT-26-0091 | BIM-0620 | 공동주택 | 서울 | 설계 0 | V3 | 36.0 | 82 | – | 4 | 주의(목표 미달) |
+| 2026-11-02(월) | 52,000 | 8.60 정상 | 23.60 주의 |
+| 2026-11-03(화) | 52,300 | 8.64 정상 | 23.60 주의 |
+| 2026-11-04(수) | 52,200 | 8.62 정상 | 23.48 주의 |
+| 2026-11-05(목) | 51,800 | 8.56 정상 | 23.40 주의 |
+| 2026-11-06(금) | 51,700 | 8.55 정상 | 23.48 주의 |
+| 2026-11-09(월) | 70,300 | 11.28 초과 | 25.84 초과 |
+| 2026-11-10(화) | 70,600 | 11.32 초과 | 25.83 초과 |
+| 2026-11-11(수) | 70,300 | 11.28 초과 | 25.68 초과 |
+| 2026-11-12(목) | 69,900 | 11.22 초과 | 25.63 초과 |
+| 2026-11-13(금) | 69,900 | 11.22 초과 | 25.75 초과 |
 
 ## 판정 규칙
 
-Ontology(06장 4단계)와 `04_gold_model`·`05_answers`·`06_risk_event`가 같은 규칙을 씁니다.
+Ontology(03장 4단계), `01_ingest_validate`(한도 점검), `02_answers`(정답), `03_risk_event`(리밸런싱안 평가)가 같은 규칙을 씁니다. 한도·주의 비율·해소 일수는 원천 `cmp_limit_rule`의 값입니다.
 
 | 규칙 | 정의 |
 |---|---|
-| ZEB 예상 등급 | 자립률 등급 = `selfsuff_pct >= selfsuff_min_pct`인 가장 좋은 등급, 1차에너지 등급 = `primary_energy_kwh_m2y < 기준값`(주거용/주거용 이외)인 가장 좋은 등급, 최종 = 둘 중 더 좋은 등급. 어느 쪽도 못 맞추면 `인증 기준 미달` |
-| 등급 순서 | `+` → 1 → 2 → 3 → 4 → 5. '4등급 이상' = +, 1–4 |
-| 주거 구분 | 공동주택·단독주택 = 주거용, 그 밖 = 주거용 이외 |
-| 예비인증 → 본인증 | 예상 등급 < 예비인증 등급이면 본인증 위험(`grade_risk = 예비 등급 미달`) |
-| BEMS | 설비 계획에 `BEMS`가 없으면 필수 요건 미충족(`requirement_risk`) |
-| 인증 일정 | 설비 설치 완료 = 사용승인 121일 전, 본인증 신청 75일 전, 취득 30일 전. 미입고 발주의 예상 입고일이 설치 완료 계획일을 넘으면 3–6단계가 넘긴 일수만큼 밀림 |
-| 대체 공급 | `is_alternative_pool = true` 공급사로 바꾸면 예상 입고일 = 기준일 2026-09-30 + 표준 납기 |
-| 보완안 추천 | 보완안 하나를 현행 설계안에 더해(자립률 +`selfsuff_gain_pp`, 1차에너지 +`primary_energy_delta`) 필요 등급(예비, 없으면 목표)을 회복하고, 기준일 + `lead_time_days`가 설치 완료 계획일 이전인 안 중 비용 최저 |
-| 위험 수준 | 위험 = 예비 등급 미달 또는 설치 지연, 주의 = 목표 미달·BEMS 미계획·추가 인증 목표 미달, 그 외 정상 |
+| 비중 | 평가액 ÷ 펀드 자산총액 × 100. 평가액 = 보유 수량 × 기준일 종가(채권은 액면 1만 원당 가격), 자산총액 = 보유 평가액 합계 + 현금·기타 |
+| `LR-SEC` 동일종목 투자 한도 | 종목별 비중 10% 이하. 발행사가 같아도 지분증권과 채무증권은 별개 종목. 지분증권이고 발행사의 시가총액비중이 10%보다 크면 그 비중까지가 한도 |
+| `LR-GRP` 동일 기업집단 합산 한도 | 같은 기업집단에 속한 발행사의 모든 증권(지분증권·채무증권) 비중 합 25% 이하. 기업집단이 없는 발행사는 합산하지 않음 |
+| 상태 | 비중 > 한도이면 `초과`, 비중 ≥ 한도 × `warn_ratio_pct`(90%)이면 `주의`, 그 밖에는 `정상` |
+| 초과 시작일 `breach_since` | 현재 보유 수량을 과거 종가로 평가했을 때 기준일까지 연속으로 `초과`인 첫 거래일(모든 보유 종목의 종가가 있는 날만 봄). 시나리오: 2026-11-09 |
+| 해소 기한 `cure_deadline` | 기준일 + `cure_days`(10일) = 2026-11-23 |
+| 리밸런싱안 평가 | 초과가 있는 펀드의 안만 평가. `sell_qty`를 기준일 종가로 팔고 현금은 매도 금액 − 예상 비용만큼 늘어남. `cures_limits` = 매도 후 그 펀드에 초과가 없음, `meets_deadline` = 기준일 + `days_to_complete` ≤ 해소 기한(초과 행 중 가장 이른 기한), `feasible` = 둘 다 만족 |
+| 추천안 | `feasible`인 안을 (`est_cost_krw`, `option_id`) 순으로 매긴 `cost_rank`가 1인 안. 위험 이벤트는 초과가 있는 펀드마다 1건 |
 
-등급 기준값은 제로에너지건축물 인증시스템(zeb.energy.or.kr)의 인증 등급 기준입니다. 판정은 교육용 단순화이며 실제 인증 심사를 대신하지 않습니다.
+### 참고한 규정과 단순화한 점
+
+| 실습 규칙 | 참고한 규정 | 단순화한 점 |
+|---|---|---|
+| `LR-SEC` 10% | [자본시장법 제81조](https://www.law.go.kr/법령/자본시장과금융투자업에관한법률/제81조)제1항제1호가목: 각 집합투자기구 자산총액의 10%를 넘어 동일종목 증권에 투자하지 못하고, 동일법인 등이 발행한 지분증권과 지분증권이 아닌 증권은 각각 동일종목으로 봄 | 국채 등 다른 비율이 적용되는 예외, 같은 호 나목·다목(발행 지분증권 총수 대비 투자 한도)은 다루지 않음 |
+| 시가총액비중 예외 | [자본시장법 시행령 제80조](https://www.law.go.kr/법령/자본시장과금융투자업에관한법률시행령/제80조)제1항제3호: 지분증권의 시가총액비중이 10%를 넘으면 그 비중까지 투자 가능 | 시가총액비중을 계산하지 않고 원천의 `equity_mktcap_weight_pct` 값을 그대로 씀 |
+| 해소 기한 10일 | 자본시장법 제81조제3항, [시행령 제81조](https://www.law.go.kr/법령/자본시장과금융투자업에관한법률시행령/제81조): 추가 취득 없이 가격 변동 등으로 한도를 넘게 되면 일정 기간(3개월)은 한도에 맞는 것으로 봄 | 법령상 유예와 별개로, 감지 기준일부터 10일 안에 해소하는 Contoso 내부 기준(가상)을 둠 |
+| `LR-GRP` 25% | 해당 없음 | 계열사 합산 노출을 관리하는 Contoso 내부 운용 기준(가상) |
+
+실제 운용에는 집합투자규약·금융위원회 고시·회사 내부 기준 등이 함께 적용됩니다. 실습 결과를 실제 한도 판단에 쓰지 않습니다.
 
 ## Gold와 ops
 
-| 스키마 | 테이블 |
-|---|---|
-| `gold` 기준 4 | `ref_region`, `ref_building_use`(14), `ref_zeb_grade_criteria`(+`grade_color`), `ref_equipment_category` |
-| `gold` 공공 5 | `pub_zeb_certification`, `pub_gseed_certification`, `pub_bf_certification`, `pub_green_tech_certificate`, `pub_certified_building`(25,362) |
-| `gold` 내부 13 | `erp_project`, `pms_site`, `mdm_site_xref`, `bim_design_version`, `pms_certificate`, `pms_cert_target`, `pms_cert_milestone`, `pms_equipment_plan`, `scm_vendor`, `scm_purchase_order`, `scm_po_event`, `sim_improvement_option`, `pms_action_log` |
-| `ops` | `site_status`(8), `po_status`(25), `milestone_forecast`(48) — `04_gold_model`<br>`option_eval`(11), `risk_event`(위험 현장당 1) — `06_risk_event` |
+| 스키마 | 테이블(행) | 키 | 내용 |
+|---|---|---|---|
+| `gold` | `business_group`(3) | `group_id` | 기업집단 |
+| `gold` | `issuer`(11) | `issuer_id` | 발행사, 기업집단, 업종, 시가총액비중 |
+| `gold` | `security`(15) | `sec_id` | 종목, ISIN·단축코드·운용시스템 코드, 기준일 종가 |
+| `gold` | `fund`(4) | `fund_code` | 펀드, 표준코드, 현금·기타, 자산총액 |
+| `gold` | `holding`(33) | `holding_id`(`EQGR01\|SEC-1011` 형식) | 보유 수량, 운용시스템 종목 코드, 평가액, 비중 |
+| `gold` | `limit_rule`(2) | `rule_id` | 투자 한도 규칙 |
+| `gold` | `rebalance_option`(5) | `option_id` | 리밸런싱안. 펀드·종목을 `fund_code`·`sec_id`로 바꾸고 운용시스템 코드도 남김 |
+| `gold` | `price`(150) | (`sec_id`, `trade_date`) | 일별 종가. Ontology에는 쓰지 않음 |
+| `ops` | `validation_log`(실행마다 4행 추가) | – | V01–V04 결과. `01_ingest_validate` |
+| `ops` | `limit_check`(45) | (`fund_code`, `target_id`) | 펀드별 종목·기업집단 비중과 한도, 상태, 초과 시작일, 해소 기한. `01_ingest_validate` |
+| `ops` | `option_eval`(5) | (`fund_code`, `option_id`) | 리밸런싱안 평가. `03_risk_event` |
+| `ops` | `risk_event`(초과 펀드당 1) | `event_id` | 위험 이벤트와 추천안, 상태. `03_risk_event`, `nb_apply_decision` |
+| `ops` | `trade_log`(승인 전 0, 승인 후 1) | `trade_id` | 승인한 리밸런싱안의 체결 기록. `nb_apply_decision` |
+
+`gold`의 기준일은 모든 테이블에서 같으며(`base_date` 열), 실습은 2026-11-13 하나만 씁니다.
 
 ## Operations 데이터 계약
 
 | 대상 | 내용 |
 |---|---|
-| `ops.option_eval` | 현장·보완안별 적용 후 자립률·1차에너지·예상 등급, 필요 등급, 준비 완료일, 설치 완료 계획일, `feasible`, `cost_rank` |
-| `ops.risk_event` | `event_id = ZEB-<현장>-<기준일>`, 현장·사유·예비/예상 등급, 추천 보완안(`cost_rank = 1`)·비용·적용 후 자립률·등급, `status`(`open` → `approved` → `resolved`) |
-| Eventhouse `eh_zeb.ZebRiskEvent` | 상태 이력(append only). 열: `event_id, status_time, event_status, site_code, site_name, risk_reason, prelim_grade, forecast_grade, selfsuff_pct, recommended_option_id, recommended_option_name, option_cost_krw, expected_selfsuff_pct, expected_grade` |
-| Operations agent 규칙 | `event_status`가 `open`으로 바뀔 때 Teams 알림 + `ApplyZebOption(event_id, option_id)` 추천 |
-| `nb_apply_decision` | 매개 변수 `event_id`, `option_id`. 추천안과 다르거나 `feasible`이 아니면 거부. `bronze.pms_action_log`에 `ACT-<event_id>` 1행(`apply_options`, `{"option_ids": [...], "event_id": ...}`, 이벤트당 한 번), Eventhouse `approved` → `03_silver_conform`·`04_gold_model` 실행(`wait_for_graph = False`) → 위험 해소 시 `resolved` |
-| 반영 결과 | Silver가 조치를 읽어 `BIM-0397-V4 조치 반영안`(41.4 / 72.5)을 만들고 `현행`으로, 설비 `HS-D-OPT-D2` 추가 → D단지 4등급·정상 |
+| `ops.option_eval` | 펀드·리밸런싱안별 매도 수량·금액, 예상 비용, 완료일, 해소 기한, 매도 후 초과했던 종목·기업집단의 비중, `cures_limits`, `meets_deadline`, `feasible`, `cost_rank` |
+| `ops.risk_event` | `event_id = LIM-<펀드 코드>-<기준일 yyyyMMdd>`, 펀드·사유·초과 종목과 기업집단의 비중·초과 시작일·해소 기한, 추천안(`cost_rank = 1`)·비용·매도 후 비중, `status`(`open` → `approved` → `resolved`). `03_risk_event`를 다시 실행해도 `approved`인 이벤트는 그대로 두고, 이번에 다시 만들지 않은 이전 이벤트(예: `resolved`)도 남김 |
+| Eventhouse `eh_am.LimitRiskEvent` | 상태 이력(append only). 열: `event_id, status_time, event_status, fund_code, fund_name, risk_reason, security_weight_pct, group_weight_pct, cure_deadline, recommended_option_id, recommended_option_name, option_cost_krw, expected_security_weight_pct, expected_group_weight_pct`. Eventhouse는 관리자가, 테이블은 참가자가 05장 1단계에서 만듦 |
+| Operations agent `oa_am` 규칙 | 이벤트별 최신 `event_status`가 `open`으로 바뀔 때 Teams 알림 + `ApplyRebalanceOption(event_id, option_id)` 추천. `approved`·`resolved`로는 다시 알리지 않음 |
+| `nb_apply_decision` | 매개 변수 `event_id`, `option_id`. 추천안과 다르거나 `feasible`이 아니거나 상태가 `open`·`approved`가 아니면 거부. `ops.trade_log`에 `TRD-<event_id>` 1행(이벤트당 한 번) → Eventhouse `approved` → `01_ingest_validate` 실행(`wait_for_graph = False`) → 초과가 남지 않으면 Eventhouse와 `ops.risk_event`에 `resolved` |
+| 반영 방식 | 공용 PostgreSQL 원천은 읽기 전용이라 바꾸지 않습니다. 리밸런싱안의 매도 수량이 기준일 종가로 모두 체결됐다고 보고, `01_ingest_validate`가 실행될 때마다 `ops.trade_log`에서 거래일이 기준일 이전인 기록을 읽어 보유 수량에서 빼고 현금에 매도 금액 − 비용을 더합니다. 그래서 파이프라인을 다시 실행해 `dbo`를 덮어써도 승인 결과가 유지됩니다 |
 
-Eventhouse와 Delta는 하나의 트랜잭션이 아닙니다. Notebook이 중간에 실패하면 실패한 셀과 각 저장소의 상태를 확인한 뒤 재시도합니다. 조치 기록은 이벤트당 한 번만 추가됩니다.
+Eventhouse와 Delta는 하나의 트랜잭션이 아닙니다. Notebook이 중간에 실패하면 실패한 셀과 각 저장소의 상태를 확인한 뒤 재시도합니다(05장 Troubleshooting). 체결 기록은 이벤트당 한 번만 추가됩니다.
+
+## Ontology와 Graph
+
+`ont_am`(03장)은 엔터티 타입 7개, 관계 타입 6개, 규칙 3개(동일종목 투자 한도, 기업집단 합산 한도, 리밸런싱안 선택)로 구성되고 `gold` 테이블 7개에 바인딩합니다. `gold.price`와 `ops`·`dbo` 스키마는 쓰지 않습니다.
+
+| 엔터티 타입 | Gold 테이블 | 키 | 인스턴스 |
+|---|---|---|---|
+| `Fund` | `gold.fund` | `fund_code` | 4 |
+| `Holding` | `gold.holding` | `holding_id` | 33 |
+| `Security` | `gold.security` | `sec_id` | 15 |
+| `Issuer` | `gold.issuer` | `issuer_id` | 11 |
+| `BusinessGroup` | `gold.business_group` | `group_id` | 3 |
+| `LimitRule` | `gold.limit_rule` | `rule_id` | 2 |
+| `RebalanceOption` | `gold.rebalance_option` | `option_id` | 5 |
+
+| 관계 타입 | 방향 | 연결 열 | 에지 |
+|---|---|---|---|
+| `Fund_has_Holding` | Fund → Holding | `fund_code` | 33 |
+| `Holding_of_Security` | Holding → Security | `sec_id` | 33 |
+| `Security_issuedBy_Issuer` | Security → Issuer | `issuer_id` | 15 |
+| `Issuer_in_BusinessGroup` | Issuer → BusinessGroup | `group_id` | 7 |
+| `RebalanceOption_for_Fund` | RebalanceOption → Fund | `fund_code` | 5 |
+| `RebalanceOption_sells_Security` | RebalanceOption → Security | `sec_id` | 5 |
+
+Graph model(`ont_am_graph`로 시작)은 노드 73개·에지 98개입니다. 기업집단이 없는 발행사 4곳은 `Issuer_in_BusinessGroup` 에지가 없습니다. `admin/provision.py --copy-ontology-from`으로 Ontology를 복사해도 Graph는 복사되지 않으므로, 참가자는 03장 6단계부터 이어서 합니다([관리자 준비 가이드](README.md)).
 
 ## 정답
 
-### 07장 Data agent 질문
+### 02장 한도 점검(`ops.limit_check`에서 정상이 아닌 행)
+
+| 펀드 | 대상 | 비중 | 상태 |
+|---|---|---|---|
+| EQGR01 | Fabrikam 그룹 | 25.75% / 한도 25.00% | 초과(2026-11-09부터, 해소 기한 2026-11-23) |
+| EQGR01 | Fabrikam전자 보통주 | 11.22% / 한도 10.00% | 초과(2026-11-09부터, 해소 기한 2026-11-23) |
+| BDCP01 | Tailspin건설 제7회 무보증사채 | 9.50% / 한도 10.00% | 주의 |
+| EQGR01 | Litware소프트 보통주 | 9.27% / 한도 10.00% | 주의 |
+
+기준일을 2026-11-14(토)로 넘기면 V04에서 실패합니다.
+
+``` text
+[검증 실패] V04 기준일 데이터: 기준일 2026-11-14 종가가 없는 보유 종목 15개(SEC-1011 등) — ops.validation_log를 확인하세요.
+```
+
+### 03장 GQL
+
+| 쿼리 | 정답 |
+|---|---|
+| 펀드·기업집단별 합산 | 12행. 맨 위 `EQGR01` Fabrikam 그룹 약 25.75, 두 번째 `EQVL01` Northwind 그룹 약 21.78. 25%를 넘는 행은 맨 위 한 행. 승인 반영 뒤에는 맨 위가 `EQGR01` Fabrikam 그룹 약 24.03 |
+| EQGR01의 Fabrikam 그룹 종목 | 3행. `SEC-1011` 11.2242, `SEC-1021` 8.6999, `SEC-1031` 5.8257(`gold.holding.weight_pct`는 소수점 넷째 자리 반올림) |
+
+### 04장 Data agent 질문
 
 | 번호 | 정답 |
 |---|---|
-| Q1 | 경기 1,897 → 경남 870 → 경북 828 |
-| Q2 | 받을 수 있다. 자립률 기준 5등급, 1차에너지 65 < 70 → 4등급 → 최종 4등급, BEMS 계획 있음 |
-| Q3 | 에코시티 D단지(HS-D) 한 곳. 예비 4등급, 현행 V3 예상 5등급 |
-| Q4 | 30건(준공 후 인증 = 본인증) |
-| Q5 | D단지만 +3일(12/03 > 11/30). A단지 여유 52일 |
-| Q6 | 9건, 평균 52.2% — D단지 38.2%보다 14.0%p 높음 |
-| Q7 | 지킬 수 있음. Alpine 지열 55일 → 11/24, 여유 6일 |
-| Q8 | OPT-D2 주차장 캐노피 태양광, 230,000,000원 → 41.4% 4등급 |
+| Q1 | `QZ5101000113` = EQGR01 Contoso 성장주식 펀드, `A900110` = Fabrikam전자 보통주(ISIN `QZ7900110002`, `SEC-1011`). 165,380주, 평가액 11,560,062,000원(11.22%) |
+| Q2 | 3건. EQGR01 Fabrikam전자 보통주 11.22% 초과, BDCP01 Tailspin건설 제7회 무보증사채 9.50% 주의, EQGR01 Litware소프트 보통주 9.27% 주의 |
+| Q3 | 초과 아님(정상). 비중 13.38%, 한도 16.2%(시가총액비중), 주의 기준 14.58% |
+| Q4 | 위반 아님. 보통주 5.94%와 제45회 무보증사채 5.94%는 별개 종목이고, 합계 11.88%는 동일종목 한도와 비교하는 값이 아님 |
+| Q5 | EQGR01 25.75% 초과, EQVL01 17.10%, MXBL01 15.86%, BDCP01 8.00%. EQGR01은 Fabrikam전자 보통주 11.22%, Fabrikam화학 보통주 8.70%, Fabrikam캐피탈 보통주 5.83% |
+| Q6 | `OPT-G2`, 비용 7,993,000원, 2026-11-20 완료(해소 기한 2026-11-23). 실행 후 Fabrikam전자 보통주 9.50%, Fabrikam 그룹 24.03% |
 
-### 보완안 평가 (D단지, 현행 V3 38.2 / 76, 설치 완료 계획일 2026-11-30)
+### 리밸런싱안 평가(EQGR01, 기준일 2026-11-13, 해소 기한 2026-11-23)
 
-| 보완안 | 비용(원) | 적용 후 | 예상 | 준비 완료 | feasible |
-|---|---|---|---|---|---|
-| OPT-D6 | 50,000,000 | 39.1 / 74.2 | 5등급 | 10-20 | – |
-| OPT-D5 | 60,000,000 | 39.2 / 74.0 | 5등급 | 10-30 | – |
-| OPT-D2 | 230,000,000 | 41.4 / 72.5 | 4등급 | 11-14 | 1순위 |
-| OPT-D3 | 280,000,000 | 39.6 / 74.5 | 5등급 | 12-14 | – |
-| OPT-D4 | 340,000,000 | 40.3 / 72.0 | 4등급 | 11-19 | 2순위 |
-| OPT-D1 | 420,000,000 | 43.5 / 70.0 | 4등급 | 11-29 | 3순위 |
+매도 후 비중은 Fabrikam전자 보통주 / Fabrikam 그룹 합산(%)입니다.
 
-### 보고서
+| 안 | 리밸런싱안 | 매도 | 매도 금액(원) | 예상 비용(원) | 완료일 | 매도 후 비중 | `cures_limits` | `meets_deadline` | `cost_rank` |
+|---|---|---|---|---|---|---|---|---|---|
+| `OPT-G3` | Fabrikam전자 장내 분할 매도(일 거래량의 5% 이내) | Fabrikam전자 보통주 25,410주 | 1,776,159,000 | 5,328,000 | 11-27(14일) | 9.50 / 24.03 | true | false | – |
+| `OPT-G4` | Fabrikam화학 장내 매도(기업집단 합산 비중만 축소) | Fabrikam화학 보통주 9,840주 | 1,802,688,000 | 6,309,000 | 11-17(4일) | 11.22 / 24.00 | false | true | – |
+| `OPT-G2` | Fabrikam전자 장내 분할 매도(일 거래량의 10% 이내) | Fabrikam전자 보통주 25,410주 | 1,776,159,000 | 7,993,000 | 11-20(7일) | 9.50 / 24.03 | true | true | 1 |
+| `OPT-G5` | Fabrikam전자 시간외 대량매매 | Fabrikam전자 보통주 25,410주 | 1,776,159,000 | 21,314,000 | 11-16(3일) | 9.50 / 24.03 | true | true | 2 |
+| `OPT-G1` | Fabrikam전자 블록딜 매도 | Fabrikam전자 보통주 25,410주 | 1,776,159,000 | 44,404,000 | 11-14(1일) | 9.50 / 24.04 | true | true | 3 |
 
-기본 현장 컨트롤 타워 카드: 승인 전 `8`·`1`·`3`·`0`·`34`, 승인 후 위험 `0`. D단지는 승인 전 V3·예상 5등급·위험, 승인 후 V4·예상 4등급·정상입니다.
+원천 데이터를 만들 때 매도 수량은 목표 비중(종목 9.5%, `OPT-G4`는 기업집단 24.0%)까지 줄이는 수량을 10주 단위로 올려 정했고, 예상 비용은 매도 금액 × 방법별 비용률(`OPT-G1` 2.5%, `OPT-G2` 0.45%, `OPT-G3` 0.30%, `OPT-G4` 0.35%, `OPT-G5` 1.2%)을 1,000원 단위로 반올림했습니다. Notebook은 이 계산을 다시 하지 않고 원천의 `sell_qty`·`est_cost_krw`를 그대로 씁니다.
 
-선택 공공 인증 현황 카드: `9,760`·`2,732`·`+23.0%`·`45.1%`. 추가 분석 참고값은 등급 분포 +24·1등급 368·2등급 332·3등급 980·4등급 2,697·5등급 5,359, 주거용 285·주거용 이외 9,475, 자립률 하한 미만 인증 176입니다.
+### 05장 승인 뒤(`OPT-G2` 반영)
 
-## 참고 Ontology
+| 항목 | 승인 전 | 승인 뒤 |
+|---|---|---|
+| EQGR01 Fabrikam전자 보통주 | 165,380주, 11,560,062,000원, 11.22% 초과 | 139,970주, 9,783,903,000원, 9.50% 주의 |
+| EQGR01 Fabrikam 그룹 합산 | 25.75% 초과 | 24.03% 주의 |
+| EQGR01 자산총액 | 102,992,697,000원 | 102,984,704,000원(예상 비용만큼 감소) |
+| EQGR01 현금·기타 | 22,900,237,500원 | 24,668,403,500원 |
+| 이벤트 `LIM-EQGR01-20261113` | `open` | `open` → `approved` → `resolved` |
+| `ops.trade_log` | 0행 | `TRD-LIM-EQGR01-20261113` 1행 |
 
-`fabric/ont_zeb_reference`는 원본 데모에서 사용한 참고 설계(엔터티 22개·관계 27개, 업무 규칙을 엔터티 설명에 포함)의 Fabric 항목 정의입니다. 바인딩의 작업 영역·Lakehouse ID는 `{{WORKSPACE_ID}}`, `{{LAKEHOUSE_ID}}`이며 `admin/provision.py --reference-ontology`가 참가자 값으로 바꿔 배포합니다.
+EQGR01의 Litware소프트 보통주는 9.27% 주의 그대로이고, Woodgrove은행 보통주는 7.75%에서 7.76%로 바뀝니다. 다른 펀드는 바뀌지 않으며 BDCP01의 Tailspin건설 제7회 무보증사채 9.50% 주의도 남습니다. 승인 뒤 `02_answers`의 Q2는 주의 3건(초과 없음), Q5는 EQGR01 24.03% 주의, Q6은 `EQGR01: 한도 초과가 없어 리밸런싱이 필요 없음`입니다(07장 2단계).
+
+## 데이터 바꾸기
+
+원천 데이터는 `admin/postgres/build_sql.py`가 만듭니다. 값을 바꾸거나 정답을 다시 계산하는 방법은 [PostgreSQL 원천 준비의 정답 확인과 데이터 바꾸기](postgres/README.md#5-정답-확인과-데이터-바꾸기)를 따릅니다. 바꾼 뒤에는 Notebook의 예상 결과, 장별 문서, 이 문서의 정답을 함께 고치고 `python -m unittest discover -s tests`로 확인합니다.

@@ -1,16 +1,23 @@
-"""Prepare participant workspaces for the ZEB workshop (admin only).
+"""Prepare participant workspaces for the Contoso asset management workshop (admin only).
 
-For each participant pNNN this creates (or reuses) workspace ws-pNNN on the given capacity
-and imports the 7 notebooks without a Lakehouse binding. Participants create lh_zeb
-and connect their notebooks in chapter 01. Existing items are reused;
+For each participant pNNN this creates (or reuses) workspace ws-pNNN on the given capacity,
+imports the 4 notebooks without a Lakehouse binding and creates Eventhouse eh_am
+(with its KQL database eh_am) for chapter 05. Participants create lh_am in chapter 01
+and connect the notebooks in chapter 02. Existing items are reused;
 notebooks are only overwritten with --update-notebooks.
+
+--copy-ontology-from <workspace> is a fallback for chapter 03: it copies ont_am from a
+rehearsal workspace (for example ws-p011) into each participant workspace that already has
+lh_am with the gold tables (after chapter 02). The workspace, Lakehouse and SQL endpoint IDs
+in the definition are replaced; the materialized graph is not copied.
 
 Uses the Azure CLI login (az login [--tenant ...]); no secrets are stored.
 
 Examples
     python admin/provision.py --capacity <capacity-id> --participants p011-p022 --users users.csv
-    python admin/provision.py --capacity <capacity-id> --participants p011 --reference-ontology
     python admin/provision.py --capacity <capacity-id> --participants p011-p013 --dry-run
+    python admin/provision.py --capacity <capacity-id> --participants p011 --update-notebooks
+    python admin/provision.py --capacity <capacity-id> --participants p012-p013 --copy-ontology-from ws-p011
 
 users.csv (optional): participant,upn   e.g.  p011,p011@contoso.com
 """
@@ -18,6 +25,7 @@ import argparse
 import base64
 import csv
 import json
+import re
 import shutil
 import subprocess
 import time
@@ -27,8 +35,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 API = "https://api.fabric.microsoft.com/v1"
-NOTEBOOKS = ["01_bronze_public_ingest", "02_bronze_contoso_generate", "03_silver_conform", "04_gold_model",
-             "05_answers", "06_risk_event", "nb_apply_decision"]
+NOTEBOOKS = ["01_ingest_validate", "02_answers", "03_risk_event", "nb_apply_decision"]
+EVENTHOUSE = "eh_am"
+LAKEHOUSE = "lh_am"
+ONTOLOGY = "ont_am"
 _tokens = {}
 
 
@@ -113,16 +123,80 @@ def participants(spec):
     return result
 
 
-def definition_parts(folder, replacements):
+def ensure_eventhouse(fab, ws, items):
+    eventhouse = items.get(("Eventhouse", EVENTHOUSE))
+    if eventhouse:
+        print(f"  eventhouse {EVENTHOUSE} exists")
+    else:
+        _, created = fab.change(f"create eventhouse {EVENTHOUSE}", "POST", f"/workspaces/{ws}/eventhouses",
+                                {"displayName": EVENTHOUSE, "description": "Limit risk events for the Operations agent"})
+        if fab.dry_run:
+            return
+        eventhouse = created["id"]
+    # The notebooks query the KQL database named after the eventhouse; it is normally created with it.
+    databases = fab.get_all(f"/workspaces/{ws}/kqlDatabases")
+    if not any(d["displayName"] == EVENTHOUSE for d in databases):
+        fab.change(f"create KQL database {EVENTHOUSE}", "POST", f"/workspaces/{ws}/kqlDatabases",
+                   {"displayName": EVENTHOUSE,
+                    "creationPayload": {"databaseType": "ReadWrite", "parentEventhouseItemId": eventhouse}})
+
+
+def sql_endpoint(fab, ws, lakehouse):
+    status, _, payload = fab.call("GET", f"/workspaces/{ws}/lakehouses/{lakehouse}")
+    if status >= 300:
+        raise RuntimeError(f"lakehouse {lakehouse}: {status} {payload[:300]!r}")
+    return (json.loads(payload).get("properties") or {}).get("sqlEndpointProperties") or {}
+
+
+def replace_ids(text, mapping):
+    for old, new in mapping.items():
+        text = re.sub(re.escape(old), lambda _m, new=new: new, text, flags=re.IGNORECASE)
+    return text
+
+
+def copy_ontology(fab, ws, name, items, source_name, workspaces):
+    if ("Ontology", ONTOLOGY) in items:
+        print(f"  {ONTOLOGY} exists; not copied")
+        return
+    lakehouse = items.get(("Lakehouse", LAKEHOUSE))
+    if not lakehouse:
+        raise RuntimeError(f"{name} has no {LAKEHOUSE}. Run --copy-ontology-from after chapter 02 (gold tables).")
+    source = workspaces.get(source_name)
+    if not source:
+        raise RuntimeError(f"source workspace {source_name} not found")
+    source_items = {(i["type"], i["displayName"]): i["id"] for i in fab.get_all(f"/workspaces/{source}/items")}
+    source_ontology = source_items.get(("Ontology", ONTOLOGY))
+    source_lakehouse = source_items.get(("Lakehouse", LAKEHOUSE))
+    if not source_ontology or not source_lakehouse:
+        raise RuntimeError(f"{source_name} needs both {ONTOLOGY} and {LAKEHOUSE}")
+    if fab.dry_run:
+        print(f"  [dry-run] copy ontology {ONTOLOGY} from {source_name}")
+        return
+    status, result = fab.lro("POST", f"/workspaces/{source}/items/{source_ontology}/getDefinition")
+    if status >= 300:
+        raise RuntimeError(f"getDefinition {ONTOLOGY} in {source_name} failed: {status} {json.dumps(result)[:600]}")
+    mapping = {source: ws, source_lakehouse: lakehouse}
+    source_sql, target_sql = sql_endpoint(fab, source, source_lakehouse), sql_endpoint(fab, ws, lakehouse)
+    for key in ("id", "connectionString"):
+        if source_sql.get(key) and target_sql.get(key):
+            mapping[source_sql[key]] = target_sql[key]
+    mapping[source_name] = name
+    others = {i for i in source_items.values() if i not in mapping}
     parts = []
-    for path in sorted(folder.rglob("*")):
-        if path.is_file():
-            text = path.read_text(encoding="utf-8")
-            for key, value in replacements.items():
-                text = text.replace(key, value)
-            parts.append({"path": path.relative_to(folder).as_posix(),
-                          "payload": base64.b64encode(text.encode("utf-8")).decode(), "payloadType": "InlineBase64"})
-    return parts
+    for part in result["definition"]["parts"]:
+        if part["path"] == ".platform":
+            continue
+        text = replace_ids(base64.b64decode(part["payload"]).decode("utf-8"), mapping)
+        left = sorted(i for i in others if i.lower() in text.lower())
+        if left:
+            print(f"  warning: {part['path']} still references {source_name} items {', '.join(left)}")
+        parts.append({"path": part["path"], "payload": base64.b64encode(text.encode("utf-8")).decode(),
+                      "payloadType": "InlineBase64"})
+    definition = {"parts": parts}
+    if result["definition"].get("format"):
+        definition["format"] = result["definition"]["format"]
+    fab.change(f"copy ontology {ONTOLOGY} from {source_name}", "POST", f"/workspaces/{ws}/items",
+               {"displayName": ONTOLOGY, "type": "Ontology", "definition": definition})
 
 
 def provision(fab, pid, args, users):
@@ -132,15 +206,19 @@ def provision(fab, pid, args, users):
     ws = workspaces.get(name)
     if not ws:
         _, created = fab.change("create workspace", "POST", "/workspaces",
-                                {"displayName": name, "capacityId": args.capacity, "description": "ZEB hands-on workshop"})
+                                {"displayName": name, "capacityId": args.capacity,
+                                 "description": "Contoso asset management hands-on workshop"})
         ws = created["id"]
     else:
         print("  workspace exists")
     if fab.dry_run and ws.startswith("0000"):
         for nb_name in NOTEBOOKS:
             print(f"  [dry-run] import notebook {nb_name} (unbound)")
-        if args.reference_ontology:
-            print("  [dry-run] reference ontology requires participant-created lh_zeb after chapter 05")
+        if not args.skip_eventhouse:
+            print(f"  [dry-run] create eventhouse {EVENTHOUSE} (with KQL database {EVENTHOUSE})")
+        if args.copy_ontology_from:
+            print(f"  [dry-run] copy ontology {ONTOLOGY} from {args.copy_ontology_from}"
+                  f" (requires {LAKEHOUSE} with gold tables after chapter 02)")
         return
 
     if pid in users:
@@ -153,9 +231,6 @@ def provision(fab, pid, args, users):
                        {"principal": {"id": oid, "type": "User"}, "role": args.role})
 
     items = {(i["type"], i["displayName"]): i["id"] for i in fab.get_all(f"/workspaces/{ws}/items")}
-    lh = items.get(("Lakehouse", "lh_zeb"))
-    if args.reference_ontology and not lh:
-        raise RuntimeError("Reference ontology requires participant-created lh_zeb. Run after chapter 05.")
 
     for nb_name in NOTEBOOKS:
         exists = ("Notebook", nb_name) in items
@@ -172,13 +247,10 @@ def provision(fab, pid, args, users):
             fab.change(f"import notebook {nb_name}", "POST", f"/workspaces/{ws}/notebooks",
                        {"displayName": nb_name, "definition": definition})
 
-    if args.reference_ontology:
-        if ("Ontology", "ont_zeb") in items:
-            print("  ont_zeb exists; reference ontology not deployed")
-        else:
-            parts = definition_parts(ROOT / "fabric" / "ont_zeb_reference", {"{{WORKSPACE_ID}}": ws, "{{LAKEHOUSE_ID}}": lh})
-            fab.change("deploy reference ontology ont_zeb", "POST", f"/workspaces/{ws}/items",
-                       {"displayName": "ont_zeb", "type": "Ontology", "definition": {"parts": parts}})
+    if not args.skip_eventhouse:
+        ensure_eventhouse(fab, ws, items)
+    if args.copy_ontology_from:
+        copy_ontology(fab, ws, name, items, args.copy_ontology_from, workspaces)
 
 
 def main():
@@ -190,8 +262,10 @@ def main():
     parser.add_argument("--prefix", default="ws-", help="workspace name prefix (default ws-)")
     parser.add_argument("--tenant", help="tenant for az get-access-token")
     parser.add_argument("--update-notebooks", action="store_true", help="overwrite existing notebooks")
-    parser.add_argument("--reference-ontology", action="store_true",
-                        help="deploy the reference ontology as ont_zeb (fallback for chapter 06)")
+    parser.add_argument("--skip-eventhouse", action="store_true",
+                        help=f"do not create Eventhouse {EVENTHOUSE} (then create it manually before chapter 05)")
+    parser.add_argument("--copy-ontology-from", metavar="WORKSPACE",
+                        help=f"copy {ONTOLOGY} from this workspace (e.g. ws-p011) after chapter 02")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     users = {}

@@ -2,49 +2,94 @@
 
 [목차](../README.md)
 
-Workshop 환경을 준비하고 정리하는 관리자용 문서입니다. 참가자는 보지 않아도 됩니다. 실습자 계정은 `p011`부터, Fabric 작업 영역은 `ws-pNNN` 형식입니다(`p011` → `ws-p011`, `p012` → `ws-p012`). 데이터 구조와 정답은 [데이터 설계](data-design.md)를 봅니다.
+Workshop 환경을 준비하고 정리하는 관리자용 문서입니다. 참가자는 보지 않아도 됩니다. 참가자 계정은 `p011`부터 차례로 쓰고, Fabric 작업 영역은 `ws-pNNN` 형식입니다(`p011` → `ws-p011`). 원천 DB의 참가자 로그인도 같은 번호를 씁니다. 아래 명령은 `p011`–`p022` 범위를 예로 들었으니 실제 인원에 맞게 범위만 바꿉니다.
+
+원천 DB는 [PostgreSQL 원천 DB 준비](postgres/README.md)를, 가상 데이터 구조와 정답은 [데이터 설계](data-design.md)를 봅니다. Contoso 자산운용과 펀드·종목·발행사·기업집단·인물·수치는 모두 가상입니다. 한도 규칙은 교육용으로 단순화했으며 실제 규정 해석을 대신하지 않습니다.
+
+## 준비 일정
+
+| 시점 | 할 일 |
+|---|---|
+| 1주 전 | Fabric 용량 준비, [테넌트 설정](#1-테넌트-설정), 참가자 계정과 라이선스, M365 Copilot·Teams 정책 확인, [원천 DB](#2-원천-db-준비) 서버 생성과 가상 데이터 적재 |
+| 3일 전 | [참가자 작업 영역 일괄 준비](#3-참가자-작업-영역-일괄-준비), 원천 DB 참가자 로그인 생성 |
+| 1–2일 전 | 관리자 작업 영역에서 00–07장 리허설, [사전 점검 체크리스트](#4-사전-점검-체크리스트) 확인, 리허설 뒤 [초기화](#6-반복-실습과-초기화) |
+| 당일 | Fabric 용량이 Active인지, PostgreSQL 서버가 실행 중인지 확인. 원천 DB 접속 정보는 참가자마다 따로 전달 |
 
 ## 준비할 리소스
 
 | 리소스 | 값 |
 |---|---|
-| Microsoft Fabric 용량 | 유료 F 용량. 12명 동시 실습 기준 F64 이상 권장(Copilot은 F2 이상이면 사용 가능). Operations agent는 Trial 용량을 지원하지 않습니다. |
-| 참가자 작업 영역 | `ws-pNNN` (참가자는 Contributor 이상) |
-| Lakehouse | 01장에서 참가자가 `lh_zeb`를 직접 생성(schemas 켬)하고 첫 Notebook에 기본으로 연결. 나머지는 해당 장에서 사용하기 전에 연결 |
-| 실습 파일 | 관리자는 Notebook 7개(`notebooks/*.ipynb`)만 가져옴. Power BI 파일은 선택 08장을 진행할 때만 참가자가 저장소에서 PC로 다운로드 |
-| 네트워크 | Fabric Spark에서 `https://www.data.go.kr`로 나가는 HTTPS(02장). 막혀 있으면 아래 "공공데이터 대체 경로" |
-| Power BI (선택) | 08장 Semantic model 생성 전에 참가자 Pro·PPU 또는 활성 체험판 라이선스 확인. 체험판 시작이 차단된 계정은 관리자가 라이선스 할당 |
-| Microsoft Teams | Teams 라이선스, 앱 Fabric Operations Agent 허용(09장). 참가자는 Fabric과 같은 계정으로 Teams(데스크톱 또는 웹)에 로그인할 수 있어야 합니다. |
+| Fabric 용량 | 유료 F SKU. F8 이상을 권장하고 최소 F2입니다. Operations agent는 평가판(Trial) 용량, East US 지역, 고객 관리형 키(CMK)를 쓰는 작업 영역에서 쓸 수 없습니다. Spark는 1 CU당 2 vCore를 쓰므로 F2는 4 vCore(버스트 20), F8은 16 vCore(버스트 48)입니다. 한도를 넘으면 Notebook 실행이 HTTP 430 오류로 거절되므로, 참가자가 동시에 실행해도 여유가 있는지 리허설 때 Capacity Metrics 앱으로 확인합니다. |
+| 참가자 계정 | `p011`부터 참가자 수만큼 실습 테넌트에 미리 만듭니다(예: `p011@contoso.com`). 아래 스크립트는 계정을 만들지 않습니다. |
+| 라이선스 | F SKU 용량의 작업 영역에서는 Fabric(무료) 라이선스로 충분합니다. Power BI 항목을 쓰지 않으므로 Pro가 필요 없습니다. 04장의 M365 Copilot에는 사용하는 사람마다 Microsoft Copilot 라이선스나 Office 365 상업용 구독 사용자 라이선스가 필요합니다. 05장은 Teams를 씁니다. |
+| 작업 영역 | 참가자마다 `ws-pNNN` 1개. 참가자에게 Contributor 역할을 줍니다. |
+| 미리 넣는 항목 | Notebook 4개(`01_ingest_validate`, `02_answers`, `03_risk_event`, `nb_apply_decision`, Lakehouse 연결 없음)와 Eventhouse `eh_am`(같은 이름의 KQL Database 포함). Lakehouse `lh_am`, 파이프라인, Ontology, Data agent, Operations agent는 참가자가 만듭니다. |
+| 원천 DB | Azure Database for PostgreSQL 유연한 서버 1대, 데이터베이스 `contoso_am`. 참가자 3명 이하는 `Standard_B1ms`, 4명 이상은 `Standard_B2s`. [PostgreSQL 원천 DB 준비](postgres/README.md) |
+| Teams | 05장의 승인 카드는 Teams 앱 Fabric Operations Agent로 옵니다. Teams 관리 센터의 앱 정책이 이 앱을 막지 않는지 확인합니다. |
+| 네트워크 | 참가자 PC는 브라우저로 Fabric, M365 Copilot, Teams에만 접속합니다. 원천 DB에는 Fabric이 클라우드에서 연결하므로 참가자 PC에서 PostgreSQL 포트(5432)를 열 필요가 없습니다. 외부 실습 테넌트를 쓰면 참가자 회사 네트워크가 외부 테넌트 로그인을 막지 않는지 미리 확인합니다. |
 
-## 1. Fabric 테넌트 설정
+## 1. 테넌트 설정
 
-Admin portal → Tenant settings에서 참가자 보안 그룹에 아래 설정을 허용합니다. 설정 반영에 최대 1시간 걸릴 수 있습니다.
+Fabric 관리 포털(Admin portal) → Tenant settings에서 아래 설정을 켭니다. 바꾼 설정이 반영되기까지 최대 1시간이 걸리므로 리허설 전에 켜 둡니다. 실습 계정에만 허용하려면 Specific security groups에 실습용 보안 그룹을 지정합니다.
 
-| 설정 | 쓰는 장 |
-|---|---|
-| Users can create Fabric items | 전체 |
-| Users can create ontology (preview) items | 06 |
-| Copilot and Azure OpenAI Service, (지역 밖 처리 필요 시) Data sent to Azure OpenAI can be processed outside your capacity's geographic region | 06–07, 선택 08 |
-| Users can create and share Data agent item types | 07 |
-| Operations agent (preview) 관련 설정, Real-Time Intelligence 항목 생성 | 09 |
+| 설정 | 쓰는 장 | 비고 |
+|---|---|---|
+| Users can create Fabric items | 전체 | Lakehouse, 파이프라인, Eventhouse, Ontology, Data agent, Operations agent 등 Fabric 항목 생성 |
+| Users can create ontology (preview) items | 03 | Ontology 생성. Graph는 테넌트 설정이 따로 없고, F2 이상 용량(또는 Trial)이 지원 지역에 있으면 됩니다(Korea Central 지원). |
+| Users can use Copilot and other features powered by Azure OpenAI | 03–05 | Ontology agent, Data agent, Operations agent가 씁니다. 테넌트와 용량 두 수준에서 모두 허용되어야 합니다. |
+| Capacities can be designated as Fabric Copilot capacities | 04 | 용량 관리자가 용량을 Copilot 용량으로 지정할 수 있게 합니다. Data agent가 씁니다. |
+| Data sent to Azure OpenAI can be processed outside your capacity's geographic region, compliance boundary, or national cloud instance | 03–05 | 용량이 미국·EU 데이터 경계 밖(예: Korea Central)이면 필요합니다. |
+| Data sent to Azure OpenAI can be stored outside your capacity's geographic region, compliance boundary, or national cloud instance | 04–05 | 용량이 미국·EU 데이터 경계 밖이면 필요합니다. Data agent의 대화 기록 저장에 씁니다. |
+| Users can synchronize workspace items with their Git repositories, Users can sync workspace items with GitHub repositories, Users can export items to Git repositories in other geographical locations | 06 | 06장은 이론입니다. 강사가 Git 연동을 시연할 때만 켭니다. |
 
-공식 문서: [Ontology 테넌트 설정](https://learn.microsoft.com/en-us/fabric/iq/ontology/overview-tenant-settings), [Data agent 테넌트 설정](https://learn.microsoft.com/fabric/data-science/data-agent-tenant-settings), [Copilot 요구 사항](https://learn.microsoft.com/fabric/fundamentals/copilot-fabric-overview#available-regions), [Operations agent 요구 사항](https://learn.microsoft.com/fabric/real-time-intelligence/operations-agent#prerequisites).
+Operations agent는 테넌트 설정 목록에 만들기 전용 설정이 따로 없습니다. 목록에 있는 Enable sending Operations Agents observability data to Agent 365 (preview)와 Insights for operations agents (preview)는 관찰·분석 기능이며 이 실습에서는 쓰지 않습니다. 위 Copilot·Azure OpenAI 설정을 켠 뒤 리허설 때 + New item에 Operations agent가 보이는지 확인합니다(실제 환경에서 미검증).
 
-Teams 관리 센터에서 Fabric Operations Agent 앱을 참가자에게 허용합니다.
+M365 Copilot과 Teams도 확인합니다. 04장에서 Publish to Agent Store로 게시한 `da_am`을 M365 Copilot에서 쓰려면 Microsoft 365 관리 센터에서 Copilot 에이전트(확장)가 허용되어 있어야 합니다. 게시한 에이전트에 관리자 승인이 필요한지는 아직 확인하지 못했으므로, 리허설 때 실습 계정으로 게시해 M365 Copilot에 보이는지 확인합니다. 05장은 Teams 앱 Fabric Operations Agent를 씁니다.
 
-## 2. 참가자 작업 영역 일괄 준비
+공식 문서:
 
-`admin/provision.py`가 참가자마다 작업 영역·접근 권한과 Notebook 7개를 준비합니다. Lakehouse 생성·기본 연결·파일 업로드는 하지 않습니다. 참가자가 01장에서 스키마 사용 Lakehouse를 만들고 첫 Notebook에 연결하며, 나머지는 해당 장에서 사용하기 전에 연결합니다. 관리자 계정의 Azure CLI 로그인을 사용하며 비밀 값을 저장하지 않습니다.
+- [Ontology 테넌트 설정](https://learn.microsoft.com/en-us/fabric/iq/ontology/overview-tenant-settings)
+- [Data agent 테넌트 설정](https://learn.microsoft.com/en-us/fabric/data-science/data-agent-tenant-settings)
+- [Data agent를 M365 Copilot에서 쓰기](https://learn.microsoft.com/en-us/fabric/data-science/data-agent-microsoft-365-copilot)
+- [Operations agent 요구 사항](https://learn.microsoft.com/en-us/fabric/real-time-intelligence/operations-agent#prerequisites)과 [제한 사항](https://learn.microsoft.com/en-us/fabric/real-time-intelligence/operations-agent-limitations)
+- [테넌트 설정 목록](https://learn.microsoft.com/en-us/fabric/admin/tenant-settings-index)
+- [Graph 지원 지역](https://learn.microsoft.com/en-us/fabric/graph/overview#region-availability)
+- [Fabric 라이선스](https://learn.microsoft.com/en-us/fabric/enterprise/licenses)
+- [M365 Copilot 에이전트 관리](https://learn.microsoft.com/en-us/microsoft-agent-365/admin/manage-copilot-agents-integrated-apps)
 
-기본 접두사는 `ws-`입니다. 12명 예시는 `p011-p022`이며 실제 배정 계정의 마지막 번호에 맞춥니다. 기존 `ws-p011`이 있으면 재사용하며, 이 스크립트는 계정 생성이나 기존 작업 영역 이름 변경을 하지 않습니다. 기존 영역의 용량 할당·역할은 별도로 확인합니다. 이전 `zeb-` 이름의 영역을 자동으로 찾아 바꾸지 않습니다.
+## 2. 원천 DB 준비
 
-1.  관리자 PC에서 저장소 루트로 이동하고 Fabric 관리자(또는 용량 Contributor + 작업 영역 생성 권한) 계정으로 로그인합니다.
+01장의 외부 원천은 관리자가 만든 Azure Database for PostgreSQL 유연한 서버 1대(데이터베이스 `contoso_am`)를 참가자 전원이 함께 씁니다. 명령은 [PostgreSQL 원천 DB 준비](postgres/README.md)를 따르고, 요점은 아래와 같습니다.
 
-    ``` bash
-    az login --tenant contoso.onmicrosoft.com
+- 미러링은 서버 하나를 Fabric에 한 번만 미러링할 수 있고 Burstable 등급을 지원하지 않습니다. OneLake 바로가기는 PostgreSQL을 직접 가리키지 않습니다. 그래서 참가자마다 Connection을 만들고 파이프라인 Copy로 읽습니다.
+- 크기는 연결 수로 고릅니다. 참가자 한 명의 ForEach Copy가 테이블 9개를 동시에 읽을 수 있으므로, 3명 이하는 `Standard_B1ms`(사용자 연결 35개), 4명 이상은 `Standard_B2s`(414개)를 씁니다.
+- 방화벽은 Azure 서비스 허용(`0.0.0.0`)과 관리자 IP입니다. Fabric 파이프라인이 이 규칙으로 접속되는지는 아직 검증하지 못했으므로 [접속 리허설](postgres/README.md#4-참가자-권한과-fabric-접속-확인)로 확인합니다.
+- 참가자 번호와 같은 이름의 읽기 전용 로그인을 만듭니다. `admin/postgres/out/participant-logins.csv`의 접속 정보는 참가자마다 따로 전달하고, 화면 공유나 단체 채팅에 올리지 않습니다.
+
+    ``` text
+    python admin/postgres/create_logins.py --participants p011-p022 --server pg-contoso-am-0001
     ```
 
-2.  참가자 목록 CSV를 만듭니다(예: `users.csv`).
+- 리허설 때 참가자 로그인 하나로 관리자 작업 영역에서 01장의 Connection 생성과 Copy 실행까지 해 봅니다.
+- 중지한 서버는 7일이 지나면 자동으로 다시 시작됩니다. 실습 전날 서버가 실행 중인지 확인합니다.
+
+## 3. 참가자 작업 영역 일괄 준비
+
+`admin/provision.py`는 참가자마다 작업 영역 `ws-pNNN`을 만들어 용량에 할당하고, 참가자 계정에 역할을 준 뒤 Notebook 4개와 Eventhouse `eh_am`을 넣습니다. 이미 있는 작업 영역과 항목은 그대로 두므로 여러 번 실행해도 됩니다. 계정을 만들거나 작업 영역 이름을 바꾸지 않고, 이미 있는 작업 영역의 용량도 바꾸지 않습니다. Python 3과 Azure CLI(`az`)만 있으면 되고 추가 패키지는 필요 없습니다. 실행하는 계정은 그 용량에 작업 영역을 할당할 수 있어야 합니다(용량 관리자 또는 용량 기여자).
+
+1.  관리자 계정으로 Azure CLI에 로그인합니다.
+
+    ``` text
+    az login --tenant <실습 테넌트 ID 또는 도메인>
+    ```
+
+2.  용량 ID를 확인합니다. 결과에서 사용할 용량의 `id`를 복사합니다.
+
+    ``` text
+    az rest --method get --url https://api.fabric.microsoft.com/v1/capacities --resource https://api.fabric.microsoft.com
+    ```
+
+3.  참가자 번호와 계정을 적은 `users.csv`를 만듭니다. 계정은 미리 만들어 둔 것이어야 합니다.
 
     ``` text
     participant,upn
@@ -52,96 +97,150 @@ Teams 관리 센터에서 Fabric Operations Agent 앱을 참가자에게 허용�
     p012,p012@contoso.com
     ```
 
-3.  먼저 `--dry-run`으로 만들 대상을 확인합니다.
+4.  `--dry-run`으로 무엇을 만들지 먼저 확인합니다. 이때는 아무것도 만들거나 바꾸지 않습니다.
 
-    ``` bash
-    python admin/provision.py --capacity <capacity-id> --participants p011-p022 --users users.csv --dry-run
+    ``` text
+    python admin/provision.py --capacity <용량 ID> --participants p011-p022 --users users.csv --dry-run
     ```
 
-4.  실제로 실행합니다.
+    예상 결과: 새로 만들 작업 영역마다 아래처럼 출력됩니다.
 
-    ``` bash
-    python admin/provision.py --capacity <capacity-id> --participants p011-p022 --users users.csv
+    ``` text
+    p011: ws-p011
+      [dry-run] create workspace
+      [dry-run] import notebook 01_ingest_validate (unbound)
+      [dry-run] import notebook 02_answers (unbound)
+      [dry-run] import notebook 03_risk_event (unbound)
+      [dry-run] import notebook nb_apply_decision (unbound)
+      [dry-run] create eventhouse eh_am (with KQL database eh_am)
     ```
 
-확인할 결과: 새 작업 영역이면 `create workspace`가 출력되고, `import notebook …` 7줄이 출력됩니다. 참가자 작업 영역에는 Notebook 7개가 있으며 Lakehouse는 아직 연결하지 않은 상태입니다. 기존 Notebook은 `--update-notebooks` 없이 다시 가져오지 않습니다.
+5.  `--dry-run`을 빼고 실행합니다.
 
-| 옵션 | 용도 |
+    ``` text
+    python admin/provision.py --capacity <용량 ID> --participants p011-p022 --users users.csv
+    ```
+
+    확인할 결과: 참가자마다 아래처럼 출력됩니다. Eventhouse와 함께 KQL Database가 만들어지지 않았으면 `create KQL database eh_am`이 이어서 나옵니다. 다시 실행하면 `workspace exists`와 `eventhouse eh_am exists`가 보이고, 이미 있는 Notebook과 역할은 건너뜁니다.
+
+    ``` text
+    p011: ws-p011
+      create workspace
+      assign Contributor to p011@contoso.com
+      import notebook 01_ingest_validate
+      import notebook 02_answers
+      import notebook 03_risk_event
+      import notebook nb_apply_decision
+      create eventhouse eh_am
+    ```
+
+| 옵션 | 쓰는 때 |
 |---|---|
-| `--update-notebooks` | 이미 있는 Notebook 정의를 저장소의 최신 버전으로 덮어씁니다. 셀 수정·실행 출력·Lakehouse 연결이 초기화될 수 있으므로 참가자 실행 중에는 사용하지 않고, 갱신 후 기본 Lakehouse를 다시 연결합니다. |
-| `--reference-ontology` | 참고 설계 Ontology를 `ont_zeb`로 배포합니다. 06장의 Ontology agent를 쓸 수 없는 환경이나, 시간이 부족한 참가자의 대체 경로입니다. 배포하면 `ont_zeb_lh_…`, `ont_zeb_graph_…`도 자동으로 생깁니다. Gold가 있어야 인스턴스가 읽히므로 05장 이후에 실행합니다. |
-| `--role` | 참가자 권한(기본 `Contributor`) |
-| `--tenant` | 여러 테넌트에 로그인한 경우 토큰을 받을 테넌트 |
+| `--update-notebooks` | `notebooks/`의 Notebook을 고친 뒤 이미 넣은 Notebook을 덮어쓸 때. 참가자가 고친 셀, 출력, Lakehouse 연결이 모두 초기화되므로 실습 중에는 쓰지 않습니다. |
+| `--copy-ontology-from ws-p011` | 03장을 시간 안에 끝내지 못한 참가자에게 검토된 `ont_am`을 복사할 때. 원본 작업 영역에는 `ont_am`과 `lh_am`이, 대상 작업 영역에는 02장까지 끝낸 `lh_am`이 있어야 합니다. 대상에 `ont_am`이 이미 있으면 덮어쓰지 않습니다. Graph는 복사되지 않으므로 참가자는 03장 6단계(Graph에 적재)부터 진행합니다. 실제 Fabric에서 검증하지 못한 기능이니 리허설 때 한 번 확인합니다. |
+| `--skip-eventhouse` | Eventhouse를 만들지 않을 때(05장을 하지 않는 경우) |
+| `--role` | 참가자에게 줄 역할. 기본값 Contributor로 충분합니다. 05장의 `.create-merge`에 Contributor 이상이 필요합니다. |
+| `--prefix` | 작업 영역 이름 접두사. 기본값은 `ws-`입니다(`--prefix custom-` → `custom-p011`). |
+| `--tenant` | 액세스 토큰을 받을 테넌트가 로그인한 기본 테넌트와 다를 때 |
 
-`--reference-ontology`는 저장소의 REST 정의를 제출하는 비교·복구용 경로입니다. 새 Ontology 경험과 정의의 호환성은 별도 테스트 작업 영역에서 열기·키·바인딩·원본 조회로 먼저 확인합니다. 자동 마이그레이션이나 Agent 초안 생성 실습 완료로 간주하지 않습니다. 기존 참가자 Ontology는 덮어쓰지 않습니다.
+Ontology 복사 예시입니다. 원본은 강사가 03장을 끝낸 작업 영역입니다.
 
-수동 준비: 작업 영역을 만들고 유료 용량과 참가자 권한을 설정한 뒤, Import → Notebook → From this computer로 [notebooks](../notebooks)의 `.ipynb` 7개만 가져옵니다. Lakehouse는 만들거나 연결하지 않습니다. Notebook 이름은 파일 이름 그대로 둡니다(`nb_apply_decision`이 `03_silver_conform`·`04_gold_model`을 이름으로 실행).
+``` text
+python admin/provision.py --capacity <용량 ID> --participants p012-p013 --copy-ontology-from ws-p011
+```
 
-Notebook은 `notebooks/src/*.py`에서 만들어집니다. 소스를 고쳤다면 `python tools/build_notebooks.py`로 `.ipynb`를 다시 만들고 `--update-notebooks`로 배포합니다.
+스크립트를 쓸 수 없으면 작업 영역마다 직접 준비합니다.
 
-## 3. 공공데이터 다운로드
+1.  작업 영역 `ws-pNNN`을 만들고 Workspace settings에서 Fabric 용량을 지정한 뒤, Manage access에서 참가자 계정에 Contributor 역할을 줍니다.
+2.  Import → Notebook → From this computer로 `notebooks/` 폴더의 ipynb 4개를 가져옵니다. 이름을 바꾸지 않고 Lakehouse도 연결하지 않습니다.
+3.  + New item → Eventhouse에서 이름 `eh_am`으로 만듭니다. 같은 이름의 KQL Database가 함께 만들어집니다.
 
-02장의 `01_bronze_public_ingest`는 공공데이터포털에서 로그인·인증키 없이 파일을 내려받습니다(이용허락범위 제한 없음 데이터). 실습 전에 관리자 점검용 작업 영역에서 한 번 실행해 4종 모두 `OK`인지 확인합니다.
-
-- 여러 참가자가 동시에 내려받으면 포털의 다운로드 횟수 제한(`needCaptcha`)에 걸릴 수 있습니다. 참가자를 2–3개 조로 나눠 1–2분 간격으로 시작하게 하면 안전합니다. 제한에 걸린 참가자는 1–2분 뒤 3번 셀부터 다시 실행합니다.
-- 포털이 파일을 갱신하면 행 수와 공공 통계 정답(07장 Q1·Q4·Q6, 08장 선택 공공 인증 카드)이 바뀝니다. 실습 기준 파일은 ZEB `20251231` 9,760행입니다. 정답 Notebook `05_answers`는 항상 현재 데이터로 다시 계산하므로, 바뀐 경우 사전 점검에서 새 값을 확인해 강사 안내에 반영합니다.
-
-### 공공데이터 대체 경로
-
-Spark에서 포털에 나갈 수 없는 환경이면 관리자가 파일을 내려받아 제공합니다.
-
-1.  공공데이터포털에서 4종의 CSV를 내려받아 이름을 데이터 ID로 바꿉니다: `15085042.csv`, `15003214.csv`, `15014781.csv`, `15054156.csv`.
-2.  각 참가자 `lh_zeb`의 Files에 `public` 폴더를 만들고 4개 파일을 업로드합니다.
-3.  참가자는 02장에서 parameters 셀의 `local_folder = ""`를 `local_folder = "Files/public"`으로 바꿔 실행합니다. 나머지 단계와 결과는 같으며, 수집 기록의 원본 이름이 `Files/public/… (관리자 제공)`으로 남습니다.
+Notebook 원본은 `notebooks/src/`에 있습니다. 원본을 고치면 `python tools/build_notebooks.py`로 ipynb를 다시 만들고, 실습 전이면 `--update-notebooks`로 다시 넣습니다.
 
 ## 4. 사전 점검 체크리스트
 
-실습 전에 관리자가 참가자와 같은 이름 규칙의 작업 영역(예: `ws-p011`)에서 교재대로 전체를 한 번 실행하고 아래 값을 확인합니다. 아래 값은 2026-10-18–19 점검(공공 파일 ZEB 20251231 기준)의 실제 결과입니다.
+리허설 때 장마다 아래 값이 나오는지 확인합니다. 값은 `python admin/postgres/build_sql.py --expected`와 Notebook 로컬 실행으로 계산한 것이며, 기준일은 2026-11-13입니다. 로컬 확인은 계산과 교재의 일관성만 보장하므로 실제 Fabric 리허설을 대신하지 않습니다.
 
 | 장 | 확인할 값 |
 |---|---|
-| 02 | `pub_zeb_cert` 9,760 / `pub_gseed_cert` 5,104 / `pub_bf_cert` 22,184 / `pub_green_tech_cert` 1,905, 실행 약 1.5분 |
-| 03 | Bronze 21개, `pms_action_log` 0행 |
-| 04 | Silver 21개, `certified_building` 25,362, BF `전라북도` 1,125·`전북특별자치도` 167 → `전북` |
-| 05 | Gold 22개, ops 3개, 위험 1(HS-D)·주의 3·정상 4 |
-| 07 | `05_answers` 8개: 경기 1,897→경남 870→경북 828 / B단지 4등급 가능 / D단지 / 30건 / D단지 +3일·A단지 여유 52일 / 9건·52.2% / Alpine 11/24 / OPT-D2 2억 3천만 원 |
-| 08 (선택) | 진행한 경우 현장 컨트롤 타워 한 페이지, 카드 8·1·3·0·34, D단지 V3·예상 5등급·예비 4등급·위험, 인증 일정 표 |
-| 09 (제안) | `ops.option_eval` 11행, 이벤트 `ZEB-HS-D-20260930`, 추천 `OPT-D2` → 41.4%·4등급, `ZebRiskEvent` open 1행, Teams 카드 약 5분 뒤 도착 |
-| 09 (승인 후) | `nb_apply_decision` 약 5–6분, 조치 1행, 설계안 V4 현행 41.4/72.5, D단지 4등급·정상, `open → approved → resolved`, 위험 0·주의 3·정상 5 |
+| 01 | `pl_am_ingest` 실행이 Succeeded. `lh_am`의 Tables(dbo)에 9개 테이블: `ref_business_group` 3, `ref_issuer` 11, `ref_security` 15, `ref_fund` 4, `fa_fund_cash` 4, `oms_holding` 33, `mkt_price` 150, `cmp_limit_rule` 2, `oms_rebalance_option` 5행 |
+| 02 | 검증 V01–V04 통과. `gold` 8개 테이블: `business_group` 3, `issuer` 11, `security` 15, `fund` 4, `holding` 33, `limit_rule` 2, `rebalance_option` 5, `price` 150행. `ops.limit_check` 45행 중 정상이 아닌 4행: EQGR01 Fabrikam전자 보통주 11.22% 초과(2026-11-09부터, 기한 2026-11-23), EQGR01 Fabrikam 그룹 25.75% 초과, BDCP01 Tailspin건설 제7회 무보증사채 9.50% 주의, EQGR01 Litware소프트 보통주 9.27% 주의. Graph가 없으면 `Graph model이 없어 새로 고침을 건너뜁니다.`. 직접 실행과 파이프라인 실행을 한 번씩 한 뒤 `ops.validation_log` 8행 |
+| 02(실패 주입) | `base_date` 2026-11-14 실행은 Copy가 Succeeded, `validate_build_gold`가 Failed이고 오류에 `[검증 실패] V04 기준일 데이터: 기준일 2026-11-14 종가가 없는 보유 종목 15개(SEC-1011 등)`. Gold는 2026-11-13 그대로이고, 2026-11-13으로 다시 실행하면 성공. 일정은 만든 뒤 꺼 둠 |
+| 03 | 엔터티 형식 7개, 관계 형식 6개, 규칙 3개. Graph model `ont_am_graph…`. GQL 쿼리 1은 12행(첫 행 EQGR01 Fabrikam 그룹 25.75, 둘째 행 EQVL01 Northwind 그룹 21.78), 쿼리 2는 3행 |
+| 04 | `da_am`의 답이 `02_answers`의 정답과 같음. Q1: QZ5101000113 = EQGR01, A900110 = Fabrikam전자 보통주(ISIN QZ7900110002), 165,380주, 11,560,062,000원(11.22%). Q2: Fabrikam전자 11.22% 초과, Tailspin건설 사채 9.50% 주의, Litware소프트 9.27% 주의. Q3: EQVL01 Northwind반도체 13.38%, 한도 16.2%, 주의 기준 14.58%라 정상. Q4: Fabrikam캐피탈 보통주 5.94%와 제45회 무보증사채 5.94%는 서로 다른 종목. Q5: Fabrikam 그룹 합산 EQGR01 25.75% 초과, EQVL01 17.10%, MXBL01 15.86%, BDCP01 8.00%, EQGR01 기여 종목 Fabrikam전자 11.22%, Fabrikam화학 8.70%, Fabrikam캐피탈 5.83%. Q6: OPT-G2, 7,993,000원, 2026-11-20 완료(기한 11-23), 결과 9.50% / 24.03%. G3(5,328,000원)는 기한을 못 맞추고 G4(6,309,000원)는 해소하지 못함. M365 Copilot에서도 같은 답 |
+| 05(제안) | `ops.option_eval` 5행, 실행 가능한 안의 순위 G2 1, G5 2, G1 3. `ops.risk_event` 1행: `LIM-EQGR01-20261113` open, OPT-G2. KQL `LimitRiskEvent`에 open 1행(11.22 / 25.75 / OPT-G2 / 7993000). `03_risk_event` 실행 5–10분 뒤 Teams 카드 도착 |
+| 05(승인 후) | `nb_apply_decision` 3–5분. Fabrikam전자 139,970주 9.50% 주의, Fabrikam 그룹 24.03% 주의, 이벤트 resolved. KQL에 open·approved·resolved 3행. `ops.trade_log` 1행: `TRD-LIM-EQGR01-20261113`, OPT-G2, SEC-1011, 25,410주, 7,993,000원, approved_by `<에이전트를 만든 사람> (Teams 승인)`, source `Operations agent`. EQGR01 주의 3행(24.03, 9.50, 9.27). EQGR01 총자산 102,992,697,000원 → 102,984,704,000원 |
+| 07 | 다시 물은 답: Q1 139,970주, 9,783,903,000원(9.50%). Q2 주의 3건. Q5 EQGR01 24.03% 주의. Q6 `EQGR01: 한도 초과가 없어 리밸런싱이 필요 없음`. GQL 쿼리 1의 첫 행 24.03 |
 
-Copilot·Ontology agent·Data agent·Operations agent·Teams 단계는 AI·UI 동작이므로 사전 점검에서 직접 확인하고, 화면이 바뀌었으면 강사 안내를 갱신합니다.
+리허설에서 함께 정해 둘 운영 기준입니다.
 
-09장 완료 후 10장에서 참가자 결과와 실행 중지를 최종 확인합니다.
-
-현재 교재의 질의 경로: 07장 기본 과정은 Data agent 구성 후 Ontology Agent의 Plan 질의입니다. 위 2026-10-18–19 수치는 이전 점검 결과이며, 새 Plan 경로·단계적 모델 보강·영문 Operations agent 지침이 이 테넌트에서 검증됐다는 뜻이 아닙니다. 행사 전 `p011`과 같은 역할의 계정으로 원본 읽기·Plan 응답·Act 저장·Teams 승인·재계산을 리허설합니다.
-
-| 사전 확인 | 운영 시 기준 |
+| 항목 | 사전 확인과 운영 시 기준 |
 |---|---|
-| Ontology 생성·검증 | 현장·설계안 초안 → 일정·보완안·공공 사례 보강. 샘플 검증과 전체 질의 미실행을 구분하고 미확인 바인딩은 적용 전 해결 |
-| Data agent Preview 문맥 | 관리자가 확인한 Runtime 사용. `Download ontology context`·`Refresh`·실행 질의로 설명·동의어·바인딩 전달을 확인. 선택 직접 비교를 기본 완료 조건으로 강제하지 않음 |
-| Graph | 생성은 선택. 원본 SQL 질의와 스냅샷 질의를 구분하고, 승인 후 새로 고침 실패·취소면 최신 데이터로 간주하지 않음 |
-| Operations agent | 지침·업무 목표는 영어, 한국어 알림 본문은 출력 요청. 전환 조건·이벤트 ID·최신 상태·액션 매핑과 실제 첫 알림·반복 여부 확인 |
-| 승인 증빙 | Notebook의 `approved_by`는 실행 계정. 실제 Teams 승인자 증빙은 카드·Activity log·조직 감사 기록으로 확인 |
+| 파이프라인 Copy | 참가자 로그인으로 Connection 생성과 9개 테이블 Copy가 성공하는지 확인합니다. 연결 수 초과 오류가 나면 참가자에게 ForEach를 Sequential로 바꾸게 안내합니다. |
+| Ontology agent | 에이전트가 만든 초안은 실행마다 조금씩 다를 수 있습니다. 시간 안에 끝내지 못한 참가자는 `--copy-ontology-from`으로 검토된 `ont_am`을 복사해 03장 6단계부터 진행하게 합니다. |
+| Graph | 새로 고침이 Cancelled나 Failed이면 Graph는 이전 데이터를 보여 줍니다. 02장을 다시 실행한 뒤 GQL 결과가 바뀌지 않으면 Graph model의 새로 고침 기록을 확인합니다. |
+| Data agent | runtime 선택 화면과 게시(Publish)에 걸리는 시간, Agent Store 게시 뒤 M365 Copilot에 보이기까지 걸리는 시간을 기록해 둡니다. |
+| Operations agent | 지침(Instructions)은 영어만 지원합니다. 규칙은 `open` 상태 행에 반응하고 첫 카드는 `03_risk_event` 실행 5–10분 뒤 옵니다. 에이전트는 만든 사람의 위임 권한으로 실행되고, 제안한 작업은 3일이 지나면 만료됩니다. |
+| 승인 증빙 | `ops.trade_log`의 `approved_by`에는 에이전트를 만든 사람(액션을 실행한 계정)이 기록됩니다. Teams에서 실제로 승인한 사람은 Operations agent의 활동 기록과 감사 로그로 확인합니다. |
+| SQL 분석 엔드포인트 | Notebook이 방금 쓴 값이 SQL 쿼리나 Data agent 답에 늦게 보이면 SQL 분석 엔드포인트의 메타데이터 동기화가 끝났는지 확인합니다. |
+| Teams 채팅 | 반복 실습으로 같은 채팅에 카드가 여러 장 쌓이면 맨 아래의 `oa_am` 카드를 씁니다. |
 
-공식 문서: [Ontology 문맥·다운로드·갱신](https://learn.microsoft.com/en-us/fabric/data-science/data-agent-ontology-sources), [Operations agent 언어·실행 제약](https://learn.microsoft.com/en-us/fabric/real-time-intelligence/operations-agent-limitations). 로컬 일관성 검사는 실제 Fabric API·AI 응답·Teams 승인 동작을 대신하지 않습니다.
+## 5. 실제 환경에서 확인하지 못한 항목
 
-사전 점검에서 확인한 주의 사항:
+이 교재는 아직 실제 Fabric에서 끝까지 실행해 보지 않았습니다. 리허설 때 아래 항목을 확인하고, 화면 이름이나 결과가 다르면 교재를 고칩니다.
 
-- SQL analytics endpoint 지연: 승인 반영 후 15분 넘게 이전 값이 보인 경우가 있었습니다. 09장 11단계처럼 Sync metadata from the Lakehouse를 먼저 누르도록 안내합니다.
-- Teams 채팅: 같은 계정으로 다른 실습의 Operations agent를 쓴 적이 있으면 Fabric operations agent 채팅에 예전 카드가 섞여 있습니다. 참가자에게 맨 아래 `oa_zeb` 카드를 쓰도록 안내합니다.
-- Ontology 그래프 새로 고침: 승인 반영 중 `ont_zeb_graph_…` 새로 고침이 Monitor에 Cancelled로 남을 수 있습니다. 이전 점검의 Data agent 답에는 영향이 없었지만 Graph 최신성은 보장되지 않습니다. Graph를 사용하면 갱신 성공과 실제 V4 인스턴스를 별도로 확인합니다.
+| 장 | 확인할 것 |
+|---|---|
+| 01 | Copy assistant에서 여러 테이블을 고를 때의 대상 테이블 이름과 스키마(dbo), 만들어지는 ForEach 구성, `date`·`timestamp` 열의 변환 형식, Connection의 암호화(Encryption) 항목, Azure 서비스 허용 규칙으로 Fabric이 접속되는지 |
+| 02 | Notebook 작업의 Base parameters 자동 채움, 일정(Schedule) 화면 |
+| 03 | Ontology agent 프롬프트 결과와 속성 이름, Rules 화면, Graph model 이름의 `ont_am_graph` 접두사, Graph 새로 고침 API(refreshGraph), GQL 레이블, preview 표기 |
+| 04 | runtime 선택 화면, GQL로 그룹별 합계를 내라는 지침의 효과, Data agent가 Ontology 규칙을 읽는지, Graph 새로 고침 전의 답, Publish to Agent Store 문구와 관리자 승인 필요 여부, M365 Copilot 에이전트 목록 표시, Claude 등 외부 에이전트의 MCP 직접 연결 |
+| 05 | Operations agent 전용 테넌트 설정이 있는지, 만들기 메뉴 이름, 플레이북·규칙 이름, Teams 카드 문구와 버튼, `approved_by` 값, 중첩 실행(`notebook.run`)에 걸리는 시간, 관리자가 만든 `eh_am`에서 Contributor가 `.create-merge`를 실행할 수 있는지, API로 만든 Eventhouse에 `eh_am_queryset`이 생기는지, `.set-or-append` 동작, `notebook.run`의 bool 매개 변수, `resolved` 뒤 같은 `event_id`로 새 `open`이 쌓일 때 다시 알림이 오는지 |
+| 06 | `fab export`로 내보낸 항목 정의를 fabric-cicd가 그대로 배포하는지 |
+| 관리자 | `provision.py --copy-ontology-from`의 Ontology 정의 복사, Agent Store에 게시한 에이전트가 작업 영역 삭제 때 함께 지워지는지 |
 
-## 5. 반복 실습과 초기화
+교재에는 아직 화면 캡처가 없습니다. 리허설 때 아래 화면을 새로 찍어 `assets/screenshots/`에 넣고 해당 단계에 연결합니다. 다른 실습의 화면은 다시 쓰지 않습니다.
 
-같은 작업 영역에서 처음부터 다시 하려면:
+| 장 | 새로 찍을 화면 |
+|---|---|
+| 01 | 작업 영역 유형과 용량, Copy assistant의 PostgreSQL 연결 양식, 테이블 선택, 파이프라인 캔버스, Copy 뒤 Lakehouse Tables |
+| 02 | Notebook 실행 결과, Notebook 작업을 추가한 파이프라인, 일정 설정, 실패한 실행의 오류 |
+| 03 | Ontology Get started, 에이전트가 만든 초안, Rules, 데이터 바인딩, Graph model, GQL 결과 |
+| 04 | Data agent 원본과 runtime, 지침, 답변, Publish 대화 상자, M365 Copilot 답변 |
+| 05 | KQL 테이블, `oa_am`의 Knowledge·Actions·Playbook, Teams 카드, Confirm, Monitor, KQL 3행, SQL 결과, Stop |
+| 07 | 다시 물은 답변 |
 
-1.  `oa_zeb`를 Stop합니다.
-2.  `02_bronze_contoso_generate` → `03_silver_conform` → `04_gold_model`을 실행합니다. 조치 기록이 지워지고 D단지가 V3·위험으로 돌아갑니다(공공 데이터는 다시 내려받을 필요 없음).
-3.  필요하면 `eh_zeb_queryset`에서 `.clear table ZebRiskEvent data`로 상태 이력을 지웁니다(지우지 않아도 `resolved` 다음의 새 `open`은 다시 알림을 만듭니다).
-4.  `oa_zeb`를 Start하고 `06_risk_event`를 실행합니다.
+## 6. 반복 실습과 초기화
 
-## 6. 종료 후 정리
+같은 작업 영역에서 05장을 다시 하거나 리허설 뒤 처음 상태로 돌릴 때 아래 순서를 따릅니다. 02–04장에서 만든 Lakehouse, 파이프라인, Ontology, Data agent는 그대로 둡니다.
 
-1.  참가자에게 `oa_zeb` Stop을 확인시킵니다(09장 12단계, 10장).
-2.  참가자 작업 영역 `ws-pNNN`을 삭제합니다. 작업 영역을 지우면 안의 모든 항목(Lakehouse·Eventhouse·Ontology·Data agent·보고서·Operations agent)이 함께 지워집니다.
-3.  실습이 끝난 뒤 유료 Fabric 용량을 일시 중지하거나 삭제합니다.
+1.  `oa_am`을 열어 Stop을 누릅니다. 감시 중에 데이터를 바꾸면 초기화 도중 알림이 갈 수 있습니다.
+2.  (선택) `eh_am_queryset`에서 아래 명령으로 이벤트 이력을 지웁니다. `resolved` 뒤 같은 이벤트 ID로 `open`이 다시 쌓일 때 새 알림이 오는지는 확인하지 못했으므로, 새 알림이 필요하면 지우는 쪽을 권장합니다.
+
+    ``` text
+    .clear table LimitRiskEvent data
+    ```
+
+3.  `lh_am`의 Tables → `ops` → `trade_log`에서 … → Delete로 체결 기록을 지웁니다. 승인 반영이 실패해 `approved`로 남은 이벤트를 처음부터 다시 하려면 `risk_event`도 지웁니다.
+4.  `pl_am_ingest`(또는 `01_ingest_validate`)를 `base_date` 2026-11-13으로 실행해 Gold와 한도 점검을 처음 값으로 되돌립니다.
+5.  `oa_am`을 Start한 뒤 `03_risk_event`를 실행합니다.
+
+    확인할 결과: `ops.limit_check`에 EQGR01 Fabrikam전자 보통주 11.22% 초과와 Fabrikam 그룹 25.75% 초과가 다시 보이고, `LimitRiskEvent`에 `open` 행이 추가됩니다. 5–10분 뒤 Teams에 새 카드가 옵니다.
+
+작업 영역을 아예 처음 상태로 돌리려면 작업 영역을 삭제하고 `provision.py`를 다시 실행합니다. Connection은 작업 영역이 아니라 만든 사용자에게 속하므로 작업 영역을 지워도 남습니다. 참가자 계정의 Manage connections and gateways에서 `pg_contoso_am_`으로 시작하는 Connection을 지우거나, 01장에서 새로 만들지 말고 기존 Connection을 고르게 안내합니다.
+
+`nb_apply_decision`이 실패했을 때는 아래 기준으로 다시 실행 여부를 정합니다.
+
+- 먼저 Monitor에서 `nb_apply_decision`과 그 안에서 실행된 `01_ingest_validate`의 오류를 보고, `LimitRiskEvent` 상태 이력, `ops.trade_log`, `ops.risk_event`를 읽기 전용으로 확인합니다.
+- 실제로 Teams에서 승인한 이벤트와 리밸런싱안이고 `ops.risk_event`의 상태가 `open` 또는 `approved`일 때만 다시 실행합니다. Operations agent의 같은 액션을 다시 실행하거나, `nb_apply_decision`의 매개 변수 셀에 승인한 `event_id`와 `option_id`를 직접 넣어 실행합니다. 직접 실행하면 `approved_by`에 실행한 사람이 기록되므로 승인 증빙(Teams 카드, 활동 기록)을 따로 남깁니다.
+- 승인 증빙 없이 기본 매개 변수로 실행하지 않습니다. 상태가 `resolved`이면 다시 실행하지 않고 결과만 확인합니다.
+- 같은 이벤트의 체결 기록은 중복으로 추가되지 않지만(`체결 기록이 이미 있어 추가하지 않았습니다`), 그 메시지가 전체 성공을 뜻하지는 않습니다. `resolved` 추가 메시지와 한도 점검 결과까지 확인합니다.
+
+## 7. 종료 후 정리
+
+1.  참가자 작업 영역마다 `oa_am`이 Stop 상태이고 `pl_am_ingest`의 일정이 꺼져 있는지 확인합니다(07장 3단계).
+2.  Microsoft 365 관리 센터의 에이전트 관리(Agents)에서 실습 중 Agent Store에 게시한 `da_am`을 제거하거나 차단합니다. 작업 영역을 지우면 함께 지워지는지는 확인하지 못했으므로 직접 확인합니다.
+3.  참가자 작업 영역 `ws-pNNN`을 삭제합니다. 작업 영역 안의 Lakehouse, 파이프라인, Ontology, Graph, Data agent, Eventhouse, Operations agent가 함께 지워집니다. 참가자마다 만든 Connection(`pg_contoso_am_`으로 시작)은 작업 영역과 따로 남으므로 Manage connections and gateways에서 지웁니다.
+4.  원천 DB 서버와 리소스 그룹을 지웁니다([PostgreSQL 원천 DB 정리](postgres/README.md#6-종료-후-정리)).
+5.  Fabric 용량을 일시 중지하거나 삭제합니다. 일시 중지해도 OneLake 저장소 비용은 따로 청구됩니다.
+6.  실습 계정을 삭제하거나 로그인을 막고 M365 Copilot 등 라이선스를 회수합니다. `admin/postgres/out/` 폴더와 참가자에게 나눠 준 접속 정보 파일도 지웁니다.

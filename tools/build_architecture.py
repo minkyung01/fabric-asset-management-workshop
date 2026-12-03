@@ -8,7 +8,13 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-WIDTH, HEIGHT = 1600, 1180
+WIDTH, HEIGHT = 1600, 1220
+TITLE = "Contoso 자산운용 투자 한도 컨트롤 타워 | Microsoft Fabric"
+DESC = ("관리자가 준비한 Azure Database for PostgreSQL의 원천 테이블 9개를 파이프라인 Copy가 OneLake의 Lakehouse "
+        "dbo 스키마로 적재하고, 이어서 Notebook이 검증한 뒤 gold 업무 데이터와 ops 운영 기록을 만듭니다. gold는 "
+        "Ontology와 Graph, Data agent를 거쳐 M365 Copilot으로 이어지고, 위험 이벤트는 Eventhouse와 Operations agent를 "
+        "거쳐 Teams로 전달됩니다. 담당자가 승인하면 Notebook이 체결을 기록하고 gold와 한도 점검을 다시 계산합니다. "
+        "Snowflake 연결과 외부 에이전트의 MCP 연결은 이론으로 다룹니다.")
 
 # Microsoft blue leads, neutrals carry the structure, green marks the approved path.
 BLUE, GREEN, MUTED = "#0078D4", "#107C10", "#7F8DA3"
@@ -16,10 +22,12 @@ INK, SUBTLE, WHITE = "#1B1A19", "#605E5C", "#FFFFFF"
 CARD_LINE, PANEL_LINE, SOFT_BLUE = "#D5DEE9", "#A9CBEB", "#9CC4EC"
 FONT = "Segoe UI, Malgun Gothic, 맑은 고딕, Arial, sans-serif"
 ROLES = {"flow": (BLUE, False), "approval": (GREEN, False), "optional": (MUTED, True)}
-METALS = {
-    "bronze": {"dark": "#8C5528", "mid": "#C0824A", "light": "#F3D9BC", "tint": "#FCF6F0", "line": "#E6CFB8"},
-    "silver": {"dark": "#4F5E75", "mid": "#8E9CB1", "light": "#E3E8EF", "tint": "#F6F8FA", "line": "#D2D9E3"},
+PLAIN = ("#9FB1C8", WHITE, CARD_LINE, INK)
+# Lakehouse schemas: raw copies, business data, operational records.
+SCHEMAS = {
+    "dbo": {"dark": "#4F5E75", "mid": "#8E9CB1", "light": "#E3E8EF", "tint": "#F6F8FA", "line": "#D2D9E3"},
     "gold": {"dark": "#855D00", "mid": "#DDA51D", "light": "#FAEBB4", "tint": "#FFFAEC", "line": "#EBD596"},
+    "ops": {"dark": "#005A9E", "mid": "#2B88D8", "light": "#DEECF9", "tint": "#F3F8FD", "line": "#C7E0F4"},
 }
 
 
@@ -41,7 +49,7 @@ class Diagram:
 
     def element(self, kind, x, y, w, h, **extra):
         value = {
-            "id": f"zeb-{len(self.elements)}", "type": kind, "x": x, "y": y,
+            "id": f"am-{len(self.elements)}", "type": kind, "x": x, "y": y,
             "width": w, "height": h, "angle": 0, "strokeColor": BLUE,
             "backgroundColor": "transparent", "fillStyle": "solid", "strokeWidth": 1.5,
             "strokeStyle": "solid", "roughness": 0, "opacity": 100, "groupIds": [],
@@ -65,11 +73,6 @@ class Diagram:
         self.element("rectangle", x, y, w, h, roundness={"type": 3} if radius else None,
                      backgroundColor=fill, strokeColor=line, strokeWidth=width,
                      strokeStyle="dashed" if dashed else "solid", customData=hints)
-
-    def ellipse(self, x, y, w, h, *, fill="transparent", line=BLUE, width=1, opacity=100, gradient=None):
-        self.element("ellipse", x, y, w, h, backgroundColor=fill, strokeColor=line,
-                     strokeWidth=width, opacity=opacity,
-                     customData={"gradient": gradient} if gradient else {})
 
     def text(self, x, y, value, size=20, width=340, *, weight=400, fill=INK, align="left",
              split=False, spacing=0):
@@ -138,10 +141,10 @@ class Diagram:
             self.text(x+28, y+16, title, 20, w-40, weight=700, fill=ink, spacing=1.2)
             self.text(x+28, y+44, detail, 20, w-40, weight=600)
 
-    def layer(self, key, x, y, w, h, title, purpose):
-        m = METALS[key]
-        self.chip(key, x, y, w, h, title, purpose, (m["mid"], m["tint"], m["line"], m["dark"]),
-                  extra={"role": "medallion", "schema": key})
+    def schema(self, key, x, y, w, h, purpose):
+        s = SCHEMAS[key]
+        self.chip(key, x, y, w, h, key, purpose, (s["mid"], s["tint"], s["line"], s["dark"]),
+                  extra={"role": "schema", "schema": key})
 
     def arrow(self, key, points, *, role="flow", both=False):
         color, dashed = ROLES[role]
@@ -184,18 +187,12 @@ class Diagram:
             x, y, w, h = (e[k] for k in ("x", "y", "width", "height"))
             kind, color, hints = e["type"], e["strokeColor"], e.get("customData") or {}
             dash = ' stroke-dasharray="6 7"' if e["strokeStyle"] == "dashed" else ""
-            if kind in ("rectangle", "ellipse"):
+            if kind == "rectangle":
                 line = "none" if e["strokeWidth"] == 0 or color == "transparent" else color
-                look = (f'fill="{paint(e["backgroundColor"], hints.get("gradient"))}" stroke="{line}" '
-                        f'stroke-width="{e["strokeWidth"]}"{dash}')
-                if e["opacity"] != 100:
-                    look += f' opacity="{e["opacity"] / 100:g}"'
-                if kind == "rectangle":
-                    shadow = ' filter="url(#shadow)"' if hints.get("shadow") else ""
-                    body.append(f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" '
-                                f'rx="{hints.get("radius", 0)}" {look}{shadow}/>')
-                else:
-                    body.append(f'<ellipse cx="{x + w / 2:g}" cy="{y + h / 2:g}" rx="{w / 2:g}" ry="{h / 2:g}" {look}/>')
+                shadow = ' filter="url(#shadow)"' if hints.get("shadow") else ""
+                body.append(f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" rx="{hints.get("radius", 0)}" '
+                            f'fill="{paint(e["backgroundColor"], hints.get("gradient"))}" stroke="{line}" '
+                            f'stroke-width="{e["strokeWidth"]}"{dash}{shadow}/>')
             elif kind == "text":
                 size, centered = e["fontSize"], e["textAlign"] == "center"
                 weight = hints.get("weight", 600 if hints.get("bold") else 400)
@@ -218,8 +215,8 @@ class Diagram:
                             f'stroke-linecap="round" stroke-linejoin="round"{heads}{dash}/>')
         return "\n".join([
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" viewBox="0 0 {WIDTH} {HEIGHT}" role="img" aria-labelledby="title desc">',
-            '<title id="title">건설 ZEB 인증 컨트롤 타워 | Microsoft Fabric</title>',
-            '<desc id="desc">Notebook이 공공 인증 4종과 Contoso 내부 데이터를 OneLake의 schema-enabled Lakehouse에 Bronze로 적재하고, Silver에서 표기를 맞춘 뒤 Gold 업무 데이터와 ops 운영 지표를 만듭니다. Gold는 Ontology와 Data agent, Direct Lake 모델과 Power BI, Eventhouse 위험 이벤트와 Operations agent로 이어집니다. Operations agent가 Teams로 보완안을 제안하고 담당자가 승인하면 Notebook이 조치를 기록하고 Silver·Gold를 다시 계산합니다.</desc>',
+            f'<title id="title">{html.escape(TITLE)}</title>',
+            f'<desc id="desc">{html.escape(DESC)}</desc>',
             f'<rect width="{WIDTH}" height="{HEIGHT}" fill="white"/>',
             "<defs>", *defs, "</defs>", *body, "</svg>"]) + "\n"
 
@@ -230,7 +227,7 @@ class Diagram:
         (folder / "architecture.scene.json").write_text(
             json.dumps(scene, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         (folder / "architecture.excalidraw").write_text(json.dumps({
-            "type": "excalidraw", "version": 2, "source": "fabric-zeb-workshop",
+            "type": "excalidraw", "version": 2, "source": "fabric-asset-management-workshop",
             "elements": self.elements, "files": self.files,
             "appState": {"viewBackgroundColor": "#ffffff"},
         }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -242,68 +239,94 @@ def build():
 
     d.rect(40, 28, 6, 74, fill=BLUE, line="transparent", width=0, radius=3,
            gradient={"stops": ["#2AA9F5", "#0067B8"], "dir": "v"})
-    d.text(62, 22, "건설 ZEB 인증 컨트롤 타워 | Microsoft Fabric", 34, 900, weight=700, split=True)
-    d.text(62, 72, "공공 인증과 현장 데이터를 연결해 등급 위험을 찾고, 담당자 승인으로 보완안을 반영합니다.",
-           22, 930, fill=SUBTLE)
-    d.rect(1014, 64, 546, 48, line=CARD_LINE, radius=24)
-    x = 1038
-    for role, name, text_width in (("flow", "실습 흐름", 85), ("approval", "승인 후 반영", 110),
-                                   ("optional", "선택 검토", 85)):
+    d.text(62, 22, TITLE, 34, 980, weight=700, split=True)
+    d.text(62, 72, "시스템마다 다른 코드를 연결해 한도 위험을 찾고, 담당자가 승인한 리밸런싱안을 반영합니다.",
+           22, 980, fill=SUBTLE)
+    legend = (("flow", "실습 흐름", 85), ("approval", "승인 후 반영", 110), ("optional", "이론", 40))
+    lw = 266 + sum(t for _, _, t in legend)
+    d.rect(WIDTH - 40 - lw, 64, lw, 48, line=CARD_LINE, radius=24)
+    x = WIDTH - 40 - lw + 24
+    for role, name, text_width in legend:
         color, dashed = ROLES[role]
         d.stroke("arrow", [(x, 88), (x + 42, 88)], color=color, dashed=dashed, end=True)
         d.text(x + 54, 74, name, 20, text_width + 8)
         x += 54 + text_width + 28
 
-    d.rect(40, 128, 1160, 1012, fill="#F2F7FD", line=PANEL_LINE, width=1.5, radius=24,
+    # Card columns shared by the rows below OneLake; the ops chip sits over the last one.
+    col = [80, 451, 822, 1194]
+    cw = 326
+    mid = [c + cw / 2 for c in col]
+
+    # External sources sit above the Fabric boundary; Snowflake is covered in theory only.
+    chip_w, chip_gap, chip_x0 = 206, 41, 266
+    chips = [chip_x0 + i * (chip_w + chip_gap) for i in range(5)]
+    pipe_mid = chips[0] + chip_w / 2
+    d.card("postgres", 80, 132, 2 * (pipe_mid - 80), 104, "postgresql", "Azure Database for PostgreSQL",
+           "원천 테이블 9개 · 참가자별 읽기 전용 로그인")
+    d.card("snowflake", col[2], 132, cw, 104, "database", "Snowflake | 이론", "키 쌍 등 인증 방식 비교",
+           dashed=True)
+
+    d.rect(40, 260, 1520, 750, fill="#F2F7FD", line=PANEL_LINE, width=1.5, radius=24,
            gradient={"stops": ["#F7FAFE", "#EBF3FC"], "dir": "v"})
-    d.rect(60, 138, 250, 44, line="#CFE0F1", width=1, radius=22)
-    d.icon("fabric", 70, 144, 32)
-    d.text(114, 143.2, "Microsoft Fabric", 24, 190, weight=600)
+    d.rect(60, 270, 250, 44, line="#CFE0F1", width=1, radius=22)
+    d.icon("fabric", 70, 276, 32)
+    d.text(114, 275.2, "Microsoft Fabric", 24, 190, weight=600)
 
-    # OneLake holds the Lakehouse; the medallion is only the schema layout inside it.
-    d.rect(80, 226, 1080, 280, fill="#E6F0FB", line="#B5D1EE", width=1.25, radius=22,
+    # One schema-enabled Lakehouse in OneLake: raw copies, business data, operational records.
+    d.rect(80, 334, 1440, 280, fill="#E6F0FB", line="#B5D1EE", width=1.25, radius=22,
            gradient={"stops": ["#EDF5FD", "#D8E8F8"], "dir": "v"})
-    d.rect(96, 240, 1048, 184, line="#C5D6EA", width=1.25, radius=16, shadow=True)
-    d.icon("lakehouse", 112, 250, 40)
-    d.text(164, 254.6, "schema-enabled Lakehouse | 메달리온 세 계층을 스키마로 구분", 22, 960,
-           weight=600, split=True)
-    d.stroke("line", [(112, 300), (1128, 300)], color="#E3EAF3", width=1.5)
-    d.chip("source", 120, 316, 217, 88, "Notebook | 수집", "공공 4종·Contoso",
-           ("#9FB1C8", WHITE, CARD_LINE, INK), plain=True)
-    d.layer("bronze", 381, 316, 217, 88, "BRONZE", "원천 그대로")
-    d.layer("silver", 642, 316, 217, 88, "SILVER", "정제·표기 통일")
-    d.layer("gold", 903, 316, 217, 88, "GOLD", "업무 데이터·ops")
-    d.rect(110, 441, 46, 46, line="#CFE0F1", width=1, radius=12)
-    d.icon("onelake", 116, 447, 34)
-    d.text(170, 447.2, "OneLake | 공통 저장소", 24, 330, weight=600, split=True)
+    d.rect(96, 348, 1408, 184, line="#C5D6EA", width=1.25, radius=16, shadow=True)
+    d.icon("lakehouse", 145, 381.6, 52)
+    d.text(96, 439.6, "Lakehouse", 22, 150, weight=600, align="center")
+    d.text(96, 470.4, "lh_am", 20, 150, fill=SUBTLE, align="center")
+    d.stroke("line", [(246, 372), (246, 508)], color="#E3EAF3", width=1.5)
+    d.chip("pipeline", chips[0], 396, chip_w, 88, "Pipeline | Copy", "pl_am_ingest", PLAIN, plain=True)
+    d.schema("dbo", chips[1], 396, chip_w, 88, "원천 복사본 9개")
+    d.chip("notebook", chips[2], 396, chip_w, 88, "Notebook | 검증", "Gold·한도 점검", PLAIN, plain=True)
+    d.schema("gold", chips[3], 396, chip_w, 88, "업무 데이터 8개")
+    d.schema("ops", chips[4], 396, chip_w, 88, "검증·판정 기록")
+    d.rect(110, 549, 46, 46, line="#CFE0F1", width=1, radius=12)
+    d.icon("onelake", 116, 555, 34)
+    d.text(170, 555.2, "OneLake | 공통 저장소", 24, 330, weight=600, split=True)
 
-    d.card("ontology", 80, 616, 330, 120, "ontology", "Ontology | 내장 agent", "업무 개념·관계·규칙")
-    d.card("model", 455, 616, 330, 120, "semantic-model", "Semantic model | 선택", "Direct Lake", dashed=True)
-    d.card("eventhouse", 830, 616, 330, 120, "eventhouse", "Eventhouse", "위험 이벤트 상태")
-    d.card("dataagent", 80, 790, 330, 120, "data-agent", "Data agent", "업무 질문·근거 답변")
-    d.card("powerbi", 455, 790, 330, 120, "power-bi", "Power BI | 선택", "현장 컨트롤 타워", dashed=True)
-    d.card("operations", 830, 790, 330, 120, "operations-agent", "Operations agent", "위험 감시·제안")
-    d.card("apply", 830, 964, 330, 132, "notebook", "Notebook | 승인 반영",
-           "조치 기록 → 재계산\n실제 설계·발주 변경 없음")
-    d.card("teams", 1250, 790, 310, 120, "teams", "Teams", "제안·담당자 승인",
+    d.card("ontology", col[0], 674, cw, 120, "ontology", "Ontology", "엔터티·관계·규칙")
+    d.card("graph", col[1], 674, cw, 120, "graph", "Graph", "계열사 합산 노출 · GQL")
+    d.card("eventhouse", col[3], 674, cw, 120, "eventhouse", "Eventhouse", "위험 이벤트 상태")
+    d.card("dataagent", col[0], 848, cw, 132, "data-agent", "Data agent", "업무 질문·근거 답변")
+    d.card("apply", col[2], 848, cw, 132, "notebook", "Notebook | 승인 반영",
+           "체결 기록 → 재계산\n실제 주문·원천 변경 없음")
+    d.card("operations", col[3], 848, cw, 132, "operations-agent", "Operations agent", "한도 위험 감시·제안")
+
+    # Consumers and approvers sit below the Fabric boundary.
+    d.card("m365", col[0], 1060, cw, 120, "copilot", "M365 Copilot", "게시한 에이전트에 질문")
+    d.card("external", col[1], 1060, cw, 120, "link", "외부 에이전트 | 이론", "Claude 등 MCP로 연결",
+           dashed=True)
+    d.card("teams", col[3], 1060, cw, 120, "teams", "Teams", "제안 확인·승인",
            accent=("#F4FAF4", "#8CC08C"))
 
-    d.arrow("source-to-bronze", [(337, 360), (381, 360)])
-    d.arrow("bronze-to-silver", [(598, 360), (642, 360)])
-    d.arrow("silver-to-gold", [(859, 360), (903, 360)])
-    # Gold fans out below OneLake so the right margin stays free for the approval loop.
-    for route, cx in (("gold-to-ontology", 245), ("gold-to-directlake", 620), ("gold-to-eventhouse", 995)):
-        d.arrow(route, [(1011.5, 404), (1011.5, 560), (cx, 560), (cx, 616)],
-                role="optional" if route == "gold-to-directlake" else "flow")
-    d.arrow("ontology-to-dataagent", [(245, 736), (245, 790)])
-    d.arrow("model-to-powerbi", [(620, 736), (620, 790)], role="optional")
-    d.arrow("eventhouse-to-operations", [(995, 736), (995, 790)])
-    d.arrow("operations-to-teams", [(1160, 850), (1250, 850)])
-    d.arrow("teams-to-apply", [(1405, 910), (1405, 1118), (995, 1118), (995, 1096)], role="approval")
-    d.arrow("apply-to-lakehouse", [(1160, 1030), (1180, 1030), (1180, 280), (1144, 280)], role="approval")
-    d.label(1100, 588, "명시적 전송", 105, SOFT_BLUE)
-    d.label(1180, 536, "조치 기록 → 재계산", 175, GREEN)
-    d.label(1310, 1118, "Teams 승인", 100, GREEN)
+    d.arrow("postgres-to-pipeline", [(pipe_mid, 236), (pipe_mid, 396)])
+    d.arrow("snowflake-to-onelake", [(mid[2], 236), (mid[2], 334)], role="optional")
+    for (a, b), key in zip(zip(chips, chips[1:]), ("pipeline-to-dbo", "dbo-to-notebook",
+                                                    "notebook-to-gold", "gold-to-ops")):
+        d.arrow(key, [(a + chip_w, 440), (b, 440)])
+    gold_mid = chips[3] + chip_w / 2
+    d.arrow("gold-to-ontology", [(gold_mid, 484), (gold_mid, 644), (mid[0], 644), (mid[0], 674)])
+    d.arrow("ops-to-eventhouse", [(chips[4] + chip_w / 2, 484), (mid[3], 674)])
+    d.arrow("ontology-to-graph", [(col[0] + cw, 734), (col[1], 734)])
+    d.arrow("ontology-to-dataagent", [(mid[0], 794), (mid[0], 848)])
+    d.arrow("eventhouse-to-operations", [(mid[3], 794), (mid[3], 848)])
+    d.arrow("dataagent-to-m365", [(mid[0], 980), (mid[0], 1060)])
+    d.arrow("dataagent-to-external", [(col[0] + cw, 914), (mid[1], 914), (mid[1], 1060)], role="optional")
+    d.arrow("operations-to-teams", [(mid[3], 980), (mid[3], 1060)])
+    d.arrow("teams-to-apply", [(col[3], 1120), (mid[2], 1120), (mid[2], 980)], role="approval")
+    gap = (col[2] + cw + col[3]) / 2
+    d.arrow("apply-to-lakehouse", [(col[2] + cw, 914), (gap, 914), (gap, 532)], role="approval")
+    d.label(mid[2], 297, "미러링·바로가기", 150, MUTED)
+    d.label(mid[3], 644, "위험 이벤트 전송", 150, SOFT_BLUE)
+    d.label(gap, 821, "체결 기록 → 재계산", 175, GREEN)
+    d.label(mid[0], 1035, "Agent Store 게시", 150, SOFT_BLUE)
+    d.label(mid[1], 1035, "MCP", 40, MUTED)
+    d.label((col[3] + mid[2]) / 2, 1120, "Teams 승인", 100, GREEN)
     d.save()
     print(f"Built Korean architecture SVG + Excalidraw + shared scene ({WIDTH}×{HEIGHT}).")
 

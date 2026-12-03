@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 .architecture-render-*
 users.csv
+admin/postgres/out/
