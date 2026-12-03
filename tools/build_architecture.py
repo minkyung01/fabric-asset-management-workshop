@@ -227,7 +227,7 @@ class Diagram:
         (folder / "architecture.scene.json").write_text(
             json.dumps(scene, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         (folder / "architecture.excalidraw").write_text(json.dumps({
-            "type": "excalidraw", "version": 2, "source": "fabric-asset-management-workshop",
+            "type": "excalidraw", "version": 2, "source": "fabric-finance-workshop",
             "elements": self.elements, "files": self.files,
             "appState": {"viewBackgroundColor": "#ffffff"},
         }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
